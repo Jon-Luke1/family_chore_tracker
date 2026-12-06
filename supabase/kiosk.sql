@@ -27,16 +27,29 @@ $$ language sql security definer stable set search_path = public;
 
 grant execute on function public.is_kiosk() to authenticated;
 
--- Everything the kitchen board needs in one call. Parents may use it too (handy for testing
+-- Everything the kitchen board needs in one call (including each child's pets). Parents may use it too (handy for testing
 -- the board from a phone). The board works out what each child can do from this data.
 create or replace function public.kiosk_board()
 returns jsonb as $$
 declare
   v_day_start timestamptz := date_trunc('day', now() at time zone 'America/New_York') at time zone 'America/New_York';
+  v_pets jsonb := '[]'::jsonb;
+  r record;
 begin
   if not (is_kiosk() or is_parent()) then
     raise exception 'Only the kitchen display can do this';
   end if;
+
+  -- Each child's pets, brought up to date for the time that has passed (the same thing happens when a
+  -- parent looks at a child's pets). Only what the board shows: mood-related stats, level, clothes.
+  for r in
+    select p.id, p.owner_id from pets p
+    join profiles c on c.id = p.owner_id and c.role = 'child'
+    order by p.adopted_at, p.id
+  loop
+    v_pets := v_pets || jsonb_build_array(
+      jsonb_build_object('child_id', r.owner_id) || public._pet_json(public._pet_tick(r.id, r.owner_id)));
+  end loop;
 
   return jsonb_build_object(
     -- The family clock: hour 0-23 and weekday 1 (Mon) - 7 (Sun) in the family timezone
@@ -60,10 +73,11 @@ begin
       from completed_tasks t join chores c on c.id = t.chore_id where c.frequency = 'once'), '[]'::jsonb),
     'pending', coalesce((
       select jsonb_agg(jsonb_build_object('child_id', s.child_id, 'chore_id', s.chore_id))
-      from chore_submissions s where s.status = 'pending'), '[]'::jsonb)
+      from chore_submissions s where s.status = 'pending'), '[]'::jsonb),
+    'pets', v_pets
   );
 end;
-$$ language plpgsql security definer stable set search_path = public;
+$$ language plpgsql security definer set search_path = public;
 
 revoke execute on function public.kiosk_board() from public, anon;
 grant execute on function public.kiosk_board() to authenticated;

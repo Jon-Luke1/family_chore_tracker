@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useLayoutEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { boardFor, sortForBoard } from '../lib/kiosk'
 import { CHORE_KINDS } from '../lib/choreKinds'
 import Avatar from './Avatar'
+import PetSprite from './PetSprite'
+import { petMood } from '../lib/petArt'
 import { buildDays } from '../lib/calendar'
 import { fetchWeather, RADAR_URL, RADAR_NAME, PLACE } from '../lib/weather'
 
@@ -264,6 +266,42 @@ function CalendarPanel({ calendar, failed }) {
   )
 }
 
+// One line of text that shrinks (down to a minimum) until it fits the space it has
+function FitText({ text, max = 17, min = 13, className = '' }) {
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const fit = () => {
+      let size = max
+      el.style.fontSize = `${size}px`
+      while (el.scrollWidth > el.clientWidth && size > min) {
+        size -= 0.5
+        el.style.fontSize = `${size}px`
+      }
+    }
+    fit()
+    document.fonts?.ready.then(fit) // the page font may arrive after the first draw
+  }, [text, max, min])
+  return <p ref={ref} className={`whitespace-nowrap overflow-hidden text-ellipsis ${className}`}>{text}</p>
+}
+
+// A tiny pet with a small badge when it needs something
+const PET_BADGE = { hungry: '🍖', dirty: '🫧', sleepy: '💤', sad: '💔', sick: '🤒', dead: '😇' }
+function PetBadge({ pet, size = 30 }) {
+  const mood = petMood(pet)
+  const badge = PET_BADGE[mood]
+  return (
+    <span className="relative inline-block shrink-0" style={{ width: size, height: size }} title={`${pet.name}: ${mood}`}>
+      <PetSprite
+        species={pet.species_id} mood={mood} collar={pet.collar} head={pet.head} face={pet.face}
+        level={pet.level} size={size}
+      />
+      {badge && <span className="absolute -right-1 -bottom-1 leading-none" style={{ fontSize: size >= 28 ? 12 : 10 }}>{badge}</span>}
+    </span>
+  )
+}
+
 // Shows a "more below" hint when a list can scroll further down
 function useMoreBelow(ref, deps) {
   const [more, setMore] = useState(false)
@@ -281,7 +319,7 @@ function useMoreBelow(ref, deps) {
   return more
 }
 
-function ChildPanel({ child, items, busyKey, onDone }) {
+function ChildPanel({ child, items, pets, busyKey, onDone }) {
   const list = sortForBoard(items)
   const todo = list.filter(i => i.state === 'ready').length
   const scroller = useRef(null)
@@ -294,8 +332,13 @@ function ChildPanel({ child, items, busyKey, onDone }) {
     >
       <header className="flex items-center gap-3 mb-2">
         <Avatar childId={child.id} name={child.name} size={40} />
-        <h2 className="text-2xl font-bold leading-none">{child.name}</h2>
-        <span className="ml-auto text-lg font-semibold text-sun-300">
+        <h2 className="text-2xl font-bold leading-none shrink-0">{child.name}</h2>
+        {pets.length > 0 && (
+          <span className="flex items-center min-w-0 -space-x-1">
+            {pets.map(p => <PetBadge key={p.id} pet={p} size={pets.length <= 2 ? 30 : pets.length <= 4 ? 26 : 22} />)}
+          </span>
+        )}
+        <span className="ml-auto text-lg font-semibold text-sun-300 whitespace-nowrap">
           {todo > 0 ? `${todo} to do` : 'All done! 🎉'}
         </span>
       </header>
@@ -306,23 +349,24 @@ function ChildPanel({ child, items, busyKey, onDone }) {
             const key = `${child.id}:${chore.id}`
             const icon = KIND_ICON[chore.kind]
             return (
-              <div key={key} className="h-[46px] shrink-0 flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 pl-2.5 pr-1.5 focus-within:border-sun-400 focus-within:bg-white/20">
-                <p className="flex-1 min-w-0 text-[17px] font-semibold leading-[1.15] line-clamp-2">
-                  {icon && <span className="mr-1">{icon}</span>}{chore.name}
-                </p>
+              <div key={key} className="h-[48px] shrink-0 flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 pl-2.5 pr-2 focus-within:border-sun-400 focus-within:bg-white/20">
+                <div className="flex-1 min-w-0">
+                  <FitText text={icon ? `${icon} ${chore.name}` : chore.name} className="font-semibold leading-tight" />
+                  <p className="text-xs leading-none mt-0.5 text-sun-300">+{chore.token_reward} tokens</p>
+                </div>
                 {state === 'ready' ? (
                   <button
                     data-nav
                     onClick={() => onDone(child, chore)}
                     disabled={busyKey === key}
-                    className="shrink-0 h-8 px-3 text-base font-bold bg-sage-600 text-white rounded-full transition-transform
-                               focus:outline-none focus:ring-4 focus:ring-sun-500 focus:scale-105 hover:bg-sage-500 disabled:opacity-50"
+                    className="shrink-0 h-7 px-2.5 text-sm font-bold bg-sage-600 text-white rounded-full
+                               focus:outline-none focus:ring-2 focus:ring-sun-400 focus:bg-sage-500 hover:bg-sage-500 disabled:opacity-50"
                     style={{ textShadow: 'none' }}
                   >
                     Done ✓
                   </button>
                 ) : (
-                  <span className="shrink-0 px-2.5 py-1 text-base font-semibold bg-sun-400 text-forest-900 rounded-full" style={{ textShadow: 'none' }}>
+                  <span className="shrink-0 px-2 py-0.5 text-sm font-semibold bg-sun-400 text-forest-900 rounded-full" style={{ textShadow: 'none' }}>
                     Sent ⏳
                   </span>
                 )}
@@ -493,7 +537,7 @@ export default function KioskPage() {
           <p className="text-2xl font-semibold m-auto">Loading the chore list...</p>
         ) : (
           children.map(child => (
-            <ChildPanel key={child.id} child={child} items={boardFor(board, child)} busyKey={busyKey} onDone={markDone} />
+            <ChildPanel key={child.id} child={child} items={boardFor(board, child)} pets={(board.pets || []).filter(p => p.child_id === child.id)} busyKey={busyKey} onDone={markDone} />
           ))
         )}
       </div>
