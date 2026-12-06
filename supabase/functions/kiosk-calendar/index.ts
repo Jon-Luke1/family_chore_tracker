@@ -19,6 +19,7 @@ type Cal = { name: string; color?: string; url: string }
 
 // Google asks nicely not to be hit constantly: keep each calendar's file for 10 minutes
 const cache = new Map<string, { at: number; text: string }>()
+const expandedCache = new Map<string, { at: number; events: unknown[] }>()
 async function fetchIcs(url: string) {
   const hit = cache.get(url)
   if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.text
@@ -61,8 +62,15 @@ Deno.serve(async (req) => {
       if (!/\.ics(\?|$)/.test(url)) {
         throw new Error('that is not a calendar file link; it should end in .ics ("Secret address in iCal format")')
       }
-      const text = await fetchIcs(url)
-      for (const e of expandEvents(text, win.start, win.end)) events.push({ ...e, calendar: index })
+      // Unpacking a calendar's events is the expensive part, so keep the result for a few minutes too
+      const key = `${url}|${win.weekStart}`
+      let expanded = expandedCache.get(key)
+      if (!expanded || Date.now() - expanded.at > 10 * 60 * 1000) {
+        const text = await fetchIcs(url)
+        expanded = { at: Date.now(), events: expandEvents(text, win.start, win.end) }
+        expandedCache.set(key, expanded)
+      }
+      for (const e of expanded.events) events.push({ ...e, calendar: index })
     } catch (e) {
       errors.push(`${cal.name}: ${(e as Error).message}`)
     }
