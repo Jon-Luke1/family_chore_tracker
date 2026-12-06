@@ -704,8 +704,27 @@ function ChildrenTab({ onViewChild }) {
 }
 
 // Chores children have marked done, waiting for a parent to confirm or deny
-function ApprovalsTab({ pending, loaded, onChanged }) {
+function ApprovalsTab({ pending, rewardPending, loaded, onChanged }) {
   const [busyId, setBusyId] = useState(null)
+
+  const resolveReward = async (item, approve) => {
+    let note = null
+    if (!approve) {
+      note = window.prompt(`Decline "${item.reward_name}" for ${item.child?.display_name}? ${item.cost} tokens go back to them.\nOptional reason (shown to them):`, '')
+      if (note === null) return // cancelled
+    }
+    setBusyId(item.id)
+    const { error } = await supabase.rpc('resolve_reward_request', {
+      p_request_id: item.id,
+      p_approve: approve,
+      p_note: note || null,
+    })
+    setBusyId(null)
+    if (error) {
+      alert((approve ? 'Could not approve: ' : 'Could not decline: ') + error.message)
+    }
+    onChanged()
+  }
 
   const resolve = async (item, approve) => {
     let note = null
@@ -762,10 +781,48 @@ function ApprovalsTab({ pending, loaded, onChanged }) {
             </div>
           </div>
         ))}
-        {loaded && pending.length === 0 && (
+        {loaded && pending.length === 0 && rewardPending.length === 0 && (
           <p className="text-center text-gray-400 py-8">Nothing waiting. 🎉</p>
         )}
       </div>
+
+      {rewardPending.length > 0 && (
+        <div className="mt-6">
+          <h3 className="text-lg font-semibold text-gray-800 mb-4">🎁 Rewards bought</h3>
+          <div className="space-y-3">
+            {rewardPending.map(item => (
+              <div key={item.id} className="p-4 rounded-xl border bg-white">
+                <div className="flex justify-between items-start gap-3">
+                  <div className="min-w-0">
+                    <h4 className="font-medium text-gray-800">{item.reward_name}</h4>
+                    <p className="text-sm text-gray-500 mt-1">
+                      {item.child?.display_name} ·{' '}
+                      {new Date(item.requested_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                    </p>
+                  </div>
+                  <span className="text-xs px-2 py-1 bg-tan-100 text-tan-700 rounded-full shrink-0">{item.cost} tokens spent</span>
+                </div>
+                <div className="flex gap-2 mt-3">
+                  <button
+                    onClick={() => resolveReward(item, true)}
+                    disabled={busyId === item.id}
+                    className="flex-1 py-2 bg-sage-600 text-white rounded-lg text-sm font-semibold hover:bg-sage-700 disabled:opacity-50"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    onClick={() => resolveReward(item, false)}
+                    disabled={busyId === item.id}
+                    className="flex-1 py-2 bg-red-50 text-red-600 rounded-lg text-sm font-semibold hover:bg-red-100 disabled:opacity-50"
+                  >
+                    Decline &amp; refund
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -775,6 +832,7 @@ export default function ParentDashboard({ name, onLogout, onBack, onViewChild })
   const [tab, setTab] = useState('chores')
   const [pending, setPending] = useState([])
   const [pendingLoaded, setPendingLoaded] = useState(false)
+  const [rewardPending, setRewardPending] = useState([]) // rewards kids bought, waiting for approval
   const [petTest, setPetTest] = useState(null) // names of the children this parent mirrors, if set up for pet test mode
 
   // Pet test mode only shows up for a parent listed in pet_mirrors (see supabase/pets.sql)
@@ -795,9 +853,15 @@ export default function ParentDashboard({ name, onLogout, onBack, onViewChild })
       .select('id, submitted_at, child:profiles!chore_submissions_child_id_fkey(display_name), chore:chores!chore_submissions_chore_id_fkey(name, token_reward)')
       .eq('status', 'pending')
       .order('submitted_at', { ascending: true })
+    const { data: rewardData } = await supabase
+      .from('reward_requests')
+      .select('id, reward_name, cost, requested_at, child:profiles!reward_requests_child_id_fkey(display_name)')
+      .eq('status', 'pending')
+      .order('requested_at', { ascending: true })
     setPending(data || [])
+    setRewardPending(rewardData || [])
     setPendingLoaded(true)
-    return data || []
+    return [...(data || []), ...(rewardData || [])]
   }
 
   // On sign-in, jump straight to the approvals list if anything is waiting
@@ -824,7 +888,7 @@ export default function ParentDashboard({ name, onLogout, onBack, onViewChild })
         <div className="bg-white rounded-3xl shadow-sm border border-forest-100 overflow-hidden">
           <div className="flex border-b">
             {[
-              { key: 'approvals', label: 'Approvals', icon: '✅', badge: pending.length },
+              { key: 'approvals', label: 'Approvals', icon: '✅', badge: pending.length + rewardPending.length },
               { key: 'chores', label: 'Chores', icon: '🧹' },
               { key: 'rewards', label: 'Rewards', icon: '🎁' },
               { key: 'children', label: 'Children', icon: '👧' },
@@ -846,7 +910,7 @@ export default function ParentDashboard({ name, onLogout, onBack, onViewChild })
           </div>
           
           <div className="p-4">
-            {tab === 'approvals' && <ApprovalsTab pending={pending} loaded={pendingLoaded} onChanged={loadPending} />}
+            {tab === 'approvals' && <ApprovalsTab pending={pending} rewardPending={rewardPending} loaded={pendingLoaded} onChanged={loadPending} />}
             {tab === 'chores' && <ChoresTab />}
             {tab === 'rewards' && <RewardsTab />}
             {tab === 'children' && <ChildrenTab onViewChild={onViewChild} />}

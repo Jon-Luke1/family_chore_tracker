@@ -7,7 +7,7 @@
     --
     -- How it works
     --  * Whenever a child earns tokens (an approved chore, or a parent bonus) they also
-    --    earn the same number of Pet Tokens.
+    --    earn Pet Tokens: _pet_token_rate() times as many (2x right now; change it there).
     --  * Pet Tokens buy pets (25 each for dogs and cats, more for the exotic second tier; see
     --    pet_species.cost) and care items for them. Each person can have up to 5 pets.
     --  * Caring for a pet earns it XP, and keeping all four bars above 0 for a full day earns a
@@ -317,12 +317,19 @@
 
     revoke execute on function public._credit_pet_tokens(uuid, int) from public, anon, authenticated;
 
+    -- How many Pet Tokens a child earns for each token earned from chores and parent bonuses.
+    -- Change the number to change the rate (only affects tokens earned from then on).
+    create or replace function public._pet_token_rate()
+    returns int as $$ select 2 $$ language sql immutable;
+
+    revoke execute on function public._pet_token_rate() from public, anon, authenticated;
+
     -- Approved chores (and goals) log a row in completed_tasks with the tokens earned
     create or replace function public._pet_tokens_from_completed_task()
     returns trigger as $$
     begin
       if exists (select 1 from profiles where id = new.child_id and role = 'child') then
-        perform public._credit_pet_tokens(new.child_id, new.tokens_earned);
+        perform public._credit_pet_tokens(new.child_id, new.tokens_earned * public._pet_token_rate());
       end if;
       return new;
     end;
@@ -337,7 +344,7 @@
     create or replace function public._pet_tokens_from_bonus()
     returns trigger as $$
     begin
-      perform public._credit_pet_tokens(new.child_id, new.amount);
+      perform public._credit_pet_tokens(new.child_id, new.amount * public._pet_token_rate());
       return new;
     end;
     $$ language plpgsql security definer set search_path = public;

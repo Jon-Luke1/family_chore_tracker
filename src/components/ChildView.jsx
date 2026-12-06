@@ -26,6 +26,7 @@ export default function ChildView({ displayName, onLogout, childId, onExit }) {
   const [onceDoneIds, setOnceDoneIds] = useState(new Set()) // one-time chores completed by anyone
   const [myDoneIds, setMyDoneIds] = useState(new Set()) // chores this child has ever completed
   const [takenIds, setTakenIds] = useState(new Set()) // up-for-grabs chores another child already has
+  const [rewardRequests, setRewardRequests] = useState([]) // my reward purchases: waiting, or answered today
   const [pendingIds, setPendingIds] = useState(new Set()) // sent for parent confirmation
   const [deniedToday, setDeniedToday] = useState({}) // chore id -> parent's note (or '')
   const [bonuses, setBonuses] = useState([]) // bonus messages not yet dismissed
@@ -87,6 +88,15 @@ export default function ChildView({ displayName, onLogout, childId, onExit }) {
     setPendingIds(new Set((subs || []).filter(x => x.status === 'pending').map(x => x.chore_id)))
     setDeniedToday(Object.fromEntries((subs || []).filter(x => x.status === 'denied').map(x => [x.chore_id, x.note || ''])))
 
+    // My reward purchases: still waiting for a parent, or answered today
+    const { data: reqs } = await supabase
+      .from('reward_requests')
+      .select('id, reward_name, cost, status, note, requested_at')
+      .eq('child_id', userId)
+      .or(`status.eq.pending,resolved_at.gte.${startOfToday.toISOString()}`)
+      .order('requested_at', { ascending: false })
+    setRewardRequests(reqs || [])
+
     // Up-for-grabs chores another child has already sent in or finished today
     if (!actingAsParent) {
       const { data: taken } = await supabase.rpc('chore_taken_ids')
@@ -140,6 +150,15 @@ export default function ChildView({ displayName, onLogout, childId, onExit }) {
 
   // One-time chores: gone once done by anyone, or once done by me if every child has their own copy
   const onceDone = (chore) => (chore.assign_all ? myDoneIds : onceDoneIds).has(chore.id)
+
+  const buyReward = async (reward) => {
+    if (!window.confirm(`Buy "${reward.name}" for ${reward.token_cost} tokens?\n\nThe tokens come off your balance now. A parent will approve it, and if they say no you get the tokens back.`)) return
+    const { error } = await supabase.rpc('request_reward', { p_reward_id: reward.id })
+    if (error) {
+      alert('Could not buy it: ' + error.message)
+    }
+    await loadAll(user.id)
+  }
 
   const completeChore = async (chore) => {
     if (!user) return
@@ -338,6 +357,34 @@ export default function ChildView({ displayName, onLogout, childId, onExit }) {
           </>)
         })()}
 
+        {/* My reward purchases */}
+        {rewardRequests.length > 0 && (
+          <div>
+            <h3 className="text-lg font-semibold text-gray-800 mb-3">🛍️ Your Rewards</h3>
+            <div className="space-y-2">
+              {rewardRequests.map(r => (
+                <div key={r.id} className="bg-white p-3 rounded-xl border flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-gray-800 truncate">{r.reward_name}</p>
+                    {r.status === 'declined' && (
+                      <p className="text-xs text-red-600">
+                        Not approved{r.note ? `: ${r.note}` : ''}. Your {r.cost} tokens are back.
+                      </p>
+                    )}
+                  </div>
+                  <span className={`text-xs px-3 py-1 rounded-full font-medium shrink-0 ${
+                    r.status === 'pending' ? 'bg-sun-100 text-sun-700'
+                      : r.status === 'approved' ? 'bg-sage-100 text-sage-700'
+                      : 'bg-red-50 text-red-600'
+                  }`}>
+                    {r.status === 'pending' ? 'Waiting for a parent ⏳' : r.status === 'approved' ? 'Approved ✓' : 'Declined'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Rewards catalog */}
         <div>
           <h3 className="text-lg font-semibold text-gray-800 mb-3">🎁 Rewards Catalog</h3>
@@ -350,13 +397,22 @@ export default function ChildView({ displayName, onLogout, childId, onExit }) {
                     {reward.description && <p className="text-sm text-gray-500 mt-1">{reward.description}</p>}
                     <span className="text-xs px-2 py-1 bg-tan-100 text-tan-700 rounded-full mt-2 inline-block">{reward.token_cost} tokens</span>
                   </div>
-                  <div className={`ml-4 px-3 py-1 rounded-full text-xs font-medium ${
-                    balance >= reward.token_cost 
-                      ? 'bg-sage-100 text-sage-700' 
-                      : 'bg-gray-100 text-gray-500'
-                  }`}>
-                    {balance >= reward.token_cost ? 'Affordable' : `${reward.token_cost - balance} more needed`}
-                  </div>
+                  {balance >= reward.token_cost ? (
+                    actingAsParent ? (
+                      <div className="ml-4 px-3 py-1 rounded-full text-xs font-medium bg-sage-100 text-sage-700">Affordable</div>
+                    ) : (
+                      <button
+                        onClick={() => buyReward(reward)}
+                        className="ml-4 px-5 py-2 bg-sun-500 text-white rounded-full text-sm font-semibold hover:bg-sun-600 active:scale-95 transition-all"
+                      >
+                        Buy
+                      </button>
+                    )
+                  ) : (
+                    <div className="ml-4 px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-500">
+                      {reward.token_cost - balance} more needed
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
