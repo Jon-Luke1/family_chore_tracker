@@ -23,7 +23,7 @@ async function fetchIcs(url: string) {
   const hit = cache.get(url)
   if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.text
   const res = await fetch(url)
-  if (!res.ok) throw new Error(`Calendar said ${res.status}`)
+  if (!res.ok) throw new Error(`Google said ${res.status}${res.status === 404 ? ' (the link is wrong or was reset)' : ''}`)
   const text = await res.text()
   cache.set(url, { at: Date.now(), text })
   return text
@@ -51,8 +51,15 @@ Deno.serve(async (req) => {
   const events: unknown[] = []
   await Promise.all(calendars.map(async (cal, index) => {
     try {
-      if (!/^https:\/\//.test(cal.url)) throw new Error('Calendar link must start with https://')
-      const text = await fetchIcs(cal.url)
+      // Be forgiving: trim stray spaces and accept the webcal:// form of the same link
+      const url = String(cal.url ?? '').trim().replace(/^webcal:\/\//i, 'https://')
+      if (!/^https:\/\//.test(url)) {
+        throw new Error('the link must start with https:// (check the "url" value in the secret)')
+      }
+      if (!/\.ics(\?|$)/.test(url)) {
+        throw new Error('that is not a calendar file link; it should end in .ics ("Secret address in iCal format")')
+      }
+      const text = await fetchIcs(url)
       for (const e of expandEvents(text, win.start, win.end)) events.push({ ...e, calendar: index })
     } catch (e) {
       errors.push(`${cal.name}: ${(e as Error).message}`)

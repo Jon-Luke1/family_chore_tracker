@@ -14,7 +14,7 @@ import { fetchWeather, RADAR_URL, RADAR_NAME, PLACE } from '../lib/weather'
 // account (supabase/kiosk.sql). Works with a keyboard (Tab / arrow keys / Enter) or a mouse.
 const STAGE_W = 1280
 const STAGE_H = 720
-const LEFT_W = 427 // one third
+const LEFT_W = 380 // a bit under a third
 const REFRESH_MS = 30000
 const RELOAD_MS = 6 * 60 * 60 * 1000 // reload now and then so the TV picks up new versions of the app
 const PHOTO_MS = 10 * 60 * 1000 // new landscape every 10 minutes
@@ -126,7 +126,7 @@ function Backdrop() {
         />
       ))}
       {/* Darken the left third so the chore panels stand out, and the top for the clock */}
-      <div className="absolute inset-0" style={{ background: 'linear-gradient(90deg, rgba(0,0,0,0.45) 0, rgba(0,0,0,0.3) 427px, rgba(0,0,0,0.05) 700px)' }} />
+      <div className="absolute inset-0" style={{ background: 'linear-gradient(90deg, rgba(0,0,0,0.45) 0, rgba(0,0,0,0.3) 380px, rgba(0,0,0,0.05) 660px)' }} />
       <div className="absolute inset-x-0 top-0 h-40" style={{ background: 'linear-gradient(rgba(0,0,0,0.5), rgba(0,0,0,0))' }} />
     </>
   )
@@ -246,6 +246,11 @@ function CalendarPanel({ calendar, failed }) {
         📅 Family calendar
         {failed && <span className="text-lg font-medium text-sun-300">(can&apos;t refresh right now)</span>}
       </h2>
+      {calendar?.errors?.length > 0 && (
+        <p className="mx-4 mb-1 px-3 py-1 rounded-lg bg-red-900/70 text-base font-semibold">
+          ⚠️ {calendar.errors.join(' · ')}
+        </p>
+      )}
       {days ? (
         <div className="flex-1 min-h-0 grid grid-cols-7 grid-rows-2 gap-1.5 px-3 pb-3">
           {days.map(day => <DayBox key={day.date} day={day} />)}
@@ -288,9 +293,9 @@ function ChildPanel({ child, items, busyKey, onDone }) {
       style={{ background: 'rgba(0,0,0,0.45)', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}
     >
       <header className="flex items-center gap-3 mb-2">
-        <Avatar childId={child.id} name={child.name} size={44} />
-        <h2 className="text-3xl font-bold leading-none">{child.name}</h2>
-        <span className="ml-auto text-xl font-semibold text-sun-300">
+        <Avatar childId={child.id} name={child.name} size={40} />
+        <h2 className="text-2xl font-bold leading-none">{child.name}</h2>
+        <span className="ml-auto text-lg font-semibold text-sun-300">
           {todo > 0 ? `${todo} to do` : 'All done! 🎉'}
         </span>
       </header>
@@ -301,8 +306,8 @@ function ChildPanel({ child, items, busyKey, onDone }) {
             const key = `${child.id}:${chore.id}`
             const icon = KIND_ICON[chore.kind]
             return (
-              <div key={key} className="h-[52px] shrink-0 flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 pl-3 pr-2 focus-within:border-sun-400 focus-within:bg-white/20">
-                <p className="flex-1 min-w-0 text-xl font-semibold leading-tight line-clamp-2">
+              <div key={key} className="h-[46px] shrink-0 flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 pl-2.5 pr-1.5 focus-within:border-sun-400 focus-within:bg-white/20">
+                <p className="flex-1 min-w-0 text-[17px] font-semibold leading-[1.15] line-clamp-2">
                   {icon && <span className="mr-1">{icon}</span>}{chore.name}
                 </p>
                 {state === 'ready' ? (
@@ -310,14 +315,14 @@ function ChildPanel({ child, items, busyKey, onDone }) {
                     data-nav
                     onClick={() => onDone(child, chore)}
                     disabled={busyKey === key}
-                    className="shrink-0 h-10 px-4 text-xl font-bold bg-sage-600 text-white rounded-full transition-transform
+                    className="shrink-0 h-8 px-3 text-base font-bold bg-sage-600 text-white rounded-full transition-transform
                                focus:outline-none focus:ring-4 focus:ring-sun-500 focus:scale-105 hover:bg-sage-500 disabled:opacity-50"
                     style={{ textShadow: 'none' }}
                   >
                     Done ✓
                   </button>
                 ) : (
-                  <span className="shrink-0 px-3 py-1.5 text-lg font-semibold bg-sun-400 text-forest-900 rounded-full" style={{ textShadow: 'none' }}>
+                  <span className="shrink-0 px-2.5 py-1 text-base font-semibold bg-sun-400 text-forest-900 rounded-full" style={{ textShadow: 'none' }}>
                     Sent ⏳
                   </span>
                 )}
