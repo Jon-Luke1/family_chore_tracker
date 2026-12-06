@@ -1,0 +1,93 @@
+-- ============================================
+-- Kitchen display (kiosk)
+-- ============================================
+-- Run this in the Supabase SQL editor AFTER schema.sql and rls-policies.sql. Safe to re-run.
+--
+-- The kitchen TV signs in as its own limited "kiosk" account (not a parent). It can only:
+--   * read the chore board (kiosk_board), and
+--   * send a chore in for a child (kiosk_submit_chore). That goes to the parents' Approvals
+--     tab exactly like a chore a child sends from a phone: no tokens until a parent approves.
+-- It cannot see balances, rewards or pets, and cannot approve or edit anything.
+--
+-- To create the account (see docs/raspberry-pi-kiosk.md):
+--   1. Supabase dashboard -> Authentication -> Users -> Add user (email + password, auto confirm).
+--   2. Run:  update profiles set role = 'kiosk', display_name = 'Kitchen'
+--            where id = (select id from auth.users where email = 'kitchen@example.com');
+
+alter table profiles drop constraint if exists profiles_role_check;
+alter table profiles add constraint profiles_role_check check (role in ('parent', 'child', 'kiosk'));
+
+create or replace function public.is_kiosk()
+returns boolean as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'kiosk'
+  );
+$$ language sql security definer stable set search_path = public;
+
+grant execute on function public.is_kiosk() to authenticated;
+
+-- Everything the kitchen board needs in one call. Parents may use it too (handy for testing
+-- the board from a phone). The board works out what each child can do from this data.
+create or replace function public.kiosk_board()
+returns jsonb as $$
+declare
+  v_day_start timestamptz := date_trunc('day', now() at time zone 'America/New_York') at time zone 'America/New_York';
+begin
+  if not (is_kiosk() or is_parent()) then
+    raise exception 'Only the kitchen display can do this';
+  end if;
+
+  return jsonb_build_object(
+    -- The family clock: hour 0-23 and weekday 1 (Mon) - 7 (Sun) in the family timezone
+    'hour', extract(hour from now() at time zone 'America/New_York')::int,
+    'isodow', extract(isodow from now() at time zone 'America/New_York')::int,
+    'children', coalesce((
+      select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.display_name) order by p.created_at, p.display_name)
+      from profiles p where p.role = 'child'), '[]'::jsonb),
+    'chores', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', c.id, 'name', c.name, 'description', c.description, 'token_reward', c.token_reward,
+        'frequency', c.frequency, 'assigned_to', c.assigned_to, 'assign_all', c.assign_all,
+        'available_days', c.available_days, 'available_time', c.available_time, 'kind', c.kind)
+        order by c.created_at)
+      from chores c where c.is_active), '[]'::jsonb),
+    'done_today', coalesce((
+      select jsonb_agg(jsonb_build_object('child_id', t.child_id, 'chore_id', t.chore_id))
+      from completed_tasks t where t.chore_id is not null and t.completed_at >= v_day_start), '[]'::jsonb),
+    'done_once', coalesce((
+      select jsonb_agg(distinct jsonb_build_object('child_id', t.child_id, 'chore_id', t.chore_id))
+      from completed_tasks t join chores c on c.id = t.chore_id where c.frequency = 'once'), '[]'::jsonb),
+    'pending', coalesce((
+      select jsonb_agg(jsonb_build_object('child_id', s.child_id, 'chore_id', s.chore_id))
+      from chore_submissions s where s.status = 'pending'), '[]'::jsonb)
+  );
+end;
+$$ language plpgsql security definer stable set search_path = public;
+
+revoke execute on function public.kiosk_board() from public, anon;
+grant execute on function public.kiosk_board() to authenticated;
+
+-- Marks a chore done for a child from the kitchen display. It waits for a parent, and all the
+-- usual rules apply (right day and time of day, not already taken or done, and so on).
+create or replace function public.kiosk_submit_chore(p_child_id uuid, p_chore_id uuid)
+returns void as $$
+begin
+  if not (is_kiosk() or is_parent()) then
+    raise exception 'Only the kitchen display can do this';
+  end if;
+  if not exists (select 1 from profiles where id = p_child_id and role = 'child') then
+    raise exception 'Child not found';
+  end if;
+  perform public._submit_chore(p_child_id, p_chore_id);
+end;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public.kiosk_submit_chore(uuid, uuid) from public, anon;
+grant execute on function public.kiosk_submit_chore(uuid, uuid) to authenticated;
+
+-- The kitchen display can show the children's profile pictures (read only)
+drop policy if exists "Avatars: kitchen reads all" on storage.objects;
+create policy "Avatars: kitchen reads all" on storage.objects
+  for select
+  using (bucket_id = 'avatars' and is_kiosk());

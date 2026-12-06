@@ -6,6 +6,7 @@ import ChildLogin from './components/ChildLogin'
 import ChildPicker from './components/ChildPicker'
 import ParentDashboard from './components/ParentDashboard'
 import ChildView from './components/ChildView'
+import KioskPage from './components/KioskPage'
 
 const VIEWS = {
   LANDING: 'landing',
@@ -17,7 +18,15 @@ const VIEWS = {
   CHILD_PICK: 'child_pick',
 }
 
+// The kitchen TV opens the site with ?kiosk on the end of the address
+const IS_KIOSK = new URLSearchParams(window.location.search).has('kiosk')
+
 function App() {
+  if (IS_KIOSK) return <KioskPage />
+  return <MainApp />
+}
+
+function MainApp() {
   const [view, setView] = useState(VIEWS.LANDING)
   const [parentName, setParentName] = useState(null)
   const [childName, setChildName] = useState(null)

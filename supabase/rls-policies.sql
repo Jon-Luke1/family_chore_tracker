@@ -258,20 +258,17 @@
                   check (available_time in ('any', 'morning', 'evening'));
 
                 -- A child says they did a chore. No tokens yet: it waits for a parent.
-                create or replace function public.submit_chore(p_chore_id uuid)
+                create or replace function public._submit_chore(p_child_id uuid, p_chore_id uuid)
                 returns void as $$
                 declare
                   v_chore chores%rowtype;
                   v_hour int := extract(hour from now() at time zone 'America/New_York');
                 begin
-                  if not is_child() then
-                    raise exception 'Only children can submit chores';
-                  end if;
 
                   select * into v_chore from chores
                   where id = p_chore_id
                     and is_active = true
-                    and (assigned_to is null or assigned_to = auth.uid())
+                    and (assigned_to is null or assigned_to = p_child_id)
                   for update;
 
                   if not found then
@@ -298,7 +295,7 @@
 
                   if exists (
                     select 1 from chore_submissions
-                    where chore_id = v_chore.id and child_id = auth.uid() and status = 'pending'
+                    where chore_id = v_chore.id and child_id = p_child_id and status = 'pending'
                   ) then
                     raise exception 'Already sent for confirmation';
                   end if;
@@ -307,13 +304,13 @@
                   if v_chore.assigned_to is null and not v_chore.assign_all then
                   if exists (
                       select 1 from chore_submissions
-                      where chore_id = v_chore.id and child_id <> auth.uid() and status = 'pending'
+                      where chore_id = v_chore.id and child_id <> p_child_id and status = 'pending'
                     ) then
                       raise exception 'Someone else already sent this one in';
                     end if;
                     if v_chore.frequency <> 'once' and exists (
                       select 1 from completed_tasks
-                      where chore_id = v_chore.id and child_id <> auth.uid()
+                      where chore_id = v_chore.id and child_id <> p_child_id
                         and completed_at >= date_trunc('day', now() at time zone 'America/New_York') at time zone 'America/New_York'
                     ) then
                       raise exception 'Someone else already did this one today';
@@ -323,25 +320,38 @@
                   if v_chore.frequency = 'once' then
                     if exists (
                       select 1 from completed_tasks
-                      where chore_id = v_chore.id and (not v_chore.assign_all or child_id = auth.uid())
+                      where chore_id = v_chore.id and (not v_chore.assign_all or child_id = p_child_id)
                     ) then
                       raise exception 'This chore has already been completed';
                     end if;
                     if exists (
                       select 1 from chore_submissions
                       where chore_id = v_chore.id and status = 'pending'
-                        and (not v_chore.assign_all or child_id = auth.uid())
+                        and (not v_chore.assign_all or child_id = p_child_id)
                     ) then
                       raise exception 'Already sent for confirmation';
                     end if;
                   end if;
 
                   if v_chore.frequency = 'daily'
-                     and public._completed_on_day(auth.uid(), v_chore.id, now()) then
+                     and public._completed_on_day(p_child_id, v_chore.id, now()) then
                     raise exception 'Already completed today';
                   end if;
 
-                  insert into chore_submissions (chore_id, child_id) values (v_chore.id, auth.uid());
+                  insert into chore_submissions (chore_id, child_id) values (v_chore.id, p_child_id);
+                end;
+                $$ language plpgsql security definer set search_path = public;
+
+                revoke execute on function public._submit_chore(uuid, uuid) from public, anon, authenticated;
+
+                -- A child says they did a chore (the kitchen display does the same for a child, see kiosk.sql)
+                create or replace function public.submit_chore(p_chore_id uuid)
+                returns void as $$
+                begin
+                  if not is_child() then
+                    raise exception 'Only children can submit chores';
+                  end if;
+                  perform public._submit_chore(auth.uid(), p_chore_id);
                 end;
                 $$ language plpgsql security definer set search_path = public;
 
