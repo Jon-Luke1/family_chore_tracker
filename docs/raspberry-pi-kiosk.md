@@ -11,7 +11,7 @@ balances, rewards or pets, and it can't approve or change anything.
 ## Part 1: set up the kitchen account (once, on your computer)
 
 1. Deploy the latest version of the app (push to GitHub as usual).
-2. In the Supabase SQL editor, run `supabase/rls-policies.sql`, then `supabase/kiosk.sql`.
+   2. In the Supabase SQL editor, run `supabase/rls-policies.sql`, then `supabase/kiosk.sql`.
 3. In the Supabase dashboard go to **Authentication → Users → Add user**. Use an email such as
    `kitchen@yourfamily.example` (it doesn't need to be a real inbox), pick a password, and turn
    on **Auto Confirm User**.

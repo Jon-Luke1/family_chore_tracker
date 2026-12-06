@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { boardFor } from '../lib/kiosk'
 import { CHORE_KINDS } from '../lib/choreKinds'
 import Avatar from './Avatar'
+import { fetchWeather, RADAR_URL, RADAR_NAME, PLACE } from '../lib/weather'
 
 // The kitchen TV (about 20 inches, 1280x720, read from a couple of feet away). The whole screen is
 // a fixed 1280x720 stage that is scaled to fit whatever the TV reports, so nothing ever scrolls:
@@ -17,6 +18,8 @@ const ROWS = 4 // chores shown per child; the rest wait behind "+N more"
 const REFRESH_MS = 30000
 const RELOAD_MS = 6 * 60 * 60 * 1000 // reload now and then so the TV picks up new versions of the app
 const PHOTO_MS = 10 * 60 * 1000 // new landscape every 10 minutes
+const WEATHER_MS = 15 * 60 * 1000
+const RADAR_OPEN_MS = 3 * 60 * 1000 // the radar closes itself after a few minutes
 const CALENDAR_URL = import.meta.env.VITE_KIOSK_CALENDAR_URL // optional: a calendar page to embed
 
 // Public-domain (CC0) landscapes, see public/kiosk-backgrounds/CREDITS.md
@@ -147,6 +150,66 @@ function Clock() {
   )
 }
 
+// Today's weather, to the left of the clock. It is a button: select it to open the radar.
+function WeatherWidget({ weather, failed, onOpen }) {
+  return (
+    <button
+      data-nav
+      data-weather
+      onClick={onOpen}
+      className="absolute flex items-center gap-4 rounded-2xl px-4 py-2 text-left focus:outline-none focus:ring-4 focus:ring-sun-500"
+      style={{ left: LEFT_W + 24, top: 16, height: 104, background: 'rgba(0,0,0,0.35)', textShadow: '0 2px 8px rgba(0,0,0,0.7)' }}
+      aria-label="Weather. Select to see the radar."
+    >
+      {weather ? (
+        <>
+          <span className="text-6xl leading-none">{weather.icon}</span>
+          <span className="text-7xl font-bold tabular-nums leading-none">{weather.temp}°</span>
+          <span className="flex flex-col gap-0.5">
+            <span className="text-2xl font-semibold leading-tight">{weather.text}</span>
+            <span className="text-xl leading-tight">H {weather.high}° · L {weather.low}°{weather.rain >= 30 ? ` · ☔ ${weather.rain}%` : ''}</span>
+            <span className="text-base text-white/80 leading-tight">{PLACE.name} · 📡 radar</span>
+          </span>
+        </>
+      ) : (
+        <span className="text-2xl font-semibold">{failed ? '🌡️ Weather unavailable' : 'Loading weather...'}</span>
+      )}
+    </button>
+  )
+}
+
+// The radar loop, on top of the calendar area until it's closed
+function RadarOverlay({ onClose }) {
+  const closeRef = useRef(null)
+  const [stamp] = useState(() => Math.floor(Date.now() / (5 * 60 * 1000))) // a fresh picture every 5 minutes
+  useEffect(() => {
+    closeRef.current?.focus()
+    const t = setTimeout(onClose, RADAR_OPEN_MS)
+    return () => clearTimeout(t)
+  }, [onClose])
+  return (
+    <section
+      className="absolute rounded-3xl overflow-hidden flex flex-col z-20"
+      style={{ left: LEFT_W + 24, right: 24, top: 140, bottom: 24, background: '#0b0f10' }}
+    >
+      <header className="flex items-center justify-between px-6 pt-3 pb-2">
+        <h2 className="text-3xl font-bold">📡 Radar · {RADAR_NAME}</h2>
+        <button
+          ref={closeRef}
+          data-nav
+          onClick={onClose}
+          className="h-11 px-6 text-2xl font-bold bg-white text-gray-900 rounded-full focus:outline-none focus:ring-4 focus:ring-sun-500"
+        >
+          Close ✕
+        </button>
+      </header>
+      <div className="flex-1 min-h-0 flex items-center justify-center pb-3">
+        <img src={`${RADAR_URL}?t=${stamp}`} alt="Weather radar loop" className="max-h-full max-w-full object-contain" />
+      </div>
+    </section>
+  )
+}
+
 function CalendarPanel() {
   return (
     <section
@@ -223,6 +286,9 @@ export default function KioskPage() {
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const [busyKey, setBusyKey] = useState(null)
+  const [weather, setWeather] = useState(null)
+  const [weatherFailed, setWeatherFailed] = useState(false)
+  const [radarOpen, setRadarOpen] = useState(false)
   const toastTimer = useRef(null)
   const refocus = useRef(null) // position in the list of Done buttons to focus again after a refresh
 
@@ -263,6 +329,24 @@ export default function KioskPage() {
 
   useEffect(() => () => clearTimeout(toastTimer.current), [])
 
+  // Weather: now, then every 15 minutes. If it fails, the last good reading stays up.
+  useEffect(() => {
+    if (session !== 'in') return
+    let alive = true
+    const get = () => fetchWeather()
+      .then(w => { if (alive) { setWeather(w); setWeatherFailed(false) } })
+      .catch(() => { if (alive) setWeatherFailed(true) })
+    get()
+    const t = setInterval(get, WEATHER_MS)
+    return () => { alive = false; clearInterval(t) }
+  }, [session])
+
+  const closeRadar = useCallback(() => {
+    setRadarOpen(false)
+    // Put the keyboard focus back on the weather button
+    setTimeout(() => document.querySelector('[data-weather]')?.focus(), 0)
+  }, [])
+
   // After the board changes, keep the keyboard focus on a sensible Done button
   const firstFocus = useRef(false)
   useEffect(() => {
@@ -292,6 +376,10 @@ export default function KioskPage() {
 
   // Arrow keys step through the Done buttons, the same order as Tab
   const onKeyDown = (e) => {
+    if (e.key === 'Escape' && radarOpen) {
+      closeRadar()
+      return
+    }
     const buttons = [...document.querySelectorAll('[data-nav]')]
     const at = buttons.indexOf(document.activeElement)
     if (at < 0) return
@@ -329,7 +417,9 @@ export default function KioskPage() {
       </div>
 
       <Clock />
+      <WeatherWidget weather={weather} failed={weatherFailed} onOpen={() => setRadarOpen(true)} />
       <CalendarPanel />
+      {radarOpen && <RadarOverlay onClose={closeRadar} />}
 
       {error && (
         <div className="absolute rounded-2xl bg-red-100 text-red-700 px-5 py-3 text-xl font-semibold" style={{ left: LEFT_W + 24, right: 24, top: 100 }}>
