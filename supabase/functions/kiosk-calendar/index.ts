@@ -46,7 +46,9 @@ Deno.serve(async (req) => {
     return json({ error: 'KIOSK_CALENDARS is not valid JSON' }, 500)
   }
 
-  const win = familyWindow()
+  // Eight weeks, so the board can scroll ahead without asking again
+  const WEEKS = 8
+  const win = familyWindow(new Date(), WEEKS)
   const errors: string[] = []
   const events: unknown[] = []
   await Promise.all(calendars.map(async (cal, index) => {
@@ -68,6 +70,7 @@ Deno.serve(async (req) => {
 
   return json({
     weekStart: win.weekStart,
+    weeks: WEEKS,
     calendars: calendars.map(c => ({ name: c.name, color: c.color || '#60a5fa' })),
     events,
     errors,

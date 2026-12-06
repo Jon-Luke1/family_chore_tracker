@@ -55,37 +55,29 @@ In `raspi-config`: **Display Options → Screen Blanking → No**, so the TV nev
 Pick the address first. It is your site's address plus `?kiosk`, for example
 `https://YOUR-SITE/family_chore_tracker/?kiosk`.
 
-Create a small start script:
+Create a small start script. Run these over SSH (paste them one line at a time, and change the
+address on the `URL=` line to your site's address plus `?kiosk`):
 
 ```bash
 mkdir -p ~/bin
-nano ~/bin/kiosk.sh
+F=~/bin/kiosk.sh
+echo '#!/bin/bash' > $F
+echo 'until ping -c1 -W2 1.1.1.1 >/dev/null 2>&1; do sleep 2; done' >> $F
+echo 'URL="https://YOUR-SITE/family_chore_tracker/?kiosk"' >> $F
+echo 'OPTS="--kiosk --noerrdialogs --disable-infobars --no-first-run"' >> $F
+echo 'OPTS="$OPTS --disable-session-crashed-bubble --password-store=basic"' >> $F
+echo 'OPTS="$OPTS --overscroll-history-navigation=0 --check-for-update-interval=31536000"' >> $F
+echo 'if [ -n "$WAYLAND_DISPLAY" ]; then OPTS="$OPTS --ozone-platform=wayland"; fi' >> $F
+echo 'exec chromium $OPTS "$URL"' >> $F
+chmod +x $F
+cat $F
 ```
 
-Paste this (change the `URL=` line), then save with Ctrl+O, Enter, Ctrl+X:
-
-```bash
-#!/bin/bash
-URL="https://YOUR-SITE/family_chore_tracker/?kiosk"
-
-# Wait until the internet is up (up to about 2 minutes)
-for i in $(seq 1 60); do
-  ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 && break
-  sleep 2
-done
-
-# The browser is called "chromium" on newer versions and "chromium-browser" on older ones
-BROWSER=$(command -v chromium || command -v chromium-browser)
-
-exec "$BROWSER" --kiosk --noerrdialogs --disable-infobars \
-  --disable-session-crashed-bubble --password-store=basic \
-  --overscroll-history-navigation=0 --check-for-update-interval=31536000 \
-  "$URL"
-```
-
-```bash
-chmod +x ~/bin/kiosk.sh
-```
+Two things matter here. Keep every line short and don't use `\` line continuations: a stray space
+after one cuts the command off and the browser then opens its own start page instead of yours. And
+the `--ozone-platform=wayland` line makes the browser draw natively instead of through the X11
+compatibility layer, which on a Pi 3 is the difference between about 4 and 60 frames a second (key
+presses take about 40 ms instead of over half a second).
 
 Now make it run at login. The desktop auto-logs in after the Imager setup. Which file you edit
 depends on your version:
@@ -137,10 +129,17 @@ from then on. Reboot once more to check it comes straight back to the chore boar
   off "overscan" / "picture size" in the TV's own menu (look for "Just Scan" or "Screen Fit").
 
 ## Using it
-- **Tab / Shift+Tab** move between the Done buttons (a big yellow ring shows where you are).
-- **Arrow keys** move up and down a child's list and left and right between children.
-- **Enter** or **Space** presses Done. A banner confirms it was sent to a parent.
-- A mouse or touch screen works too.
+The board has four **windows**: each child's chores, the weather, and the calendar. The selected
+window has a thick yellow outline.
+
+- **Tab / Shift+Tab** or **Left / Right** move between the windows.
+- **Up / Down** inside a child's window pick a chore (the picked one is outlined), and **Enter** or
+  **Space** presses its Done button. A banner confirms it was sent to a parent.
+- **Enter** on the **weather** opens the radar. **Escape** (or **Enter** on Close) closes it.
+- **Up / Down** in the **calendar** window move it a week at a time, up to about two months ahead.
+  **Enter** or **Escape** jump back to this week, and it goes back by itself after a minute with no
+  key presses.
+- A mouse or touch screen works too: click Done, or the weather.
 - The board refreshes by itself every 30 seconds and reloads fully every 6 hours, so it picks up
   new versions of the app on its own.
 

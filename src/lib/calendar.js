@@ -14,10 +14,10 @@ const clock = (iso) => {
 }
 
 // data: { weekStart, calendars: [{name,color}], events: [...] }; now: a Date
-// Returns 14 days: { date, day (1-31), weekday ('Sun'), isToday, isPast, events: [{ title, time, allDay, color }] }
-export function buildDays(data, now = new Date()) {
+// Returns `count` days (14 by default): { date, day (1-31), weekday ('Sun'), isToday, isPast, events: [{ title, time, allDay, color }] }
+export function buildDays(data, now = new Date(), count = 14) {
   const today = dayOf(now)
-  const days = Array.from({ length: 14 }, (_, i) => {
+  const days = Array.from({ length: count }, (_, i) => {
     const date = addDays(data.weekStart, i)
     const dt = new Date(`${date}T12:00:00Z`)
     return {

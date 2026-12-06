@@ -23,6 +23,7 @@ const PHOTO_MS = 10 * 60 * 1000 // new landscape every 10 minutes
 const WEATHER_MS = 15 * 60 * 1000
 const RADAR_OPEN_MS = 3 * 60 * 1000 // the radar closes itself after a few minutes
 const CALENDAR_MS = 15 * 60 * 1000
+const CAL_RESET_MS = 60 * 1000 // the calendar goes back to this week after a minute without a key press
 const MAX_EVENTS = 5 // events shown in one day box
 
 // Public-domain (CC0) landscapes, see public/kiosk-backgrounds/CREDITS.md
@@ -156,7 +157,7 @@ function Clock() {
 function WeatherWidget({ weather, failed, onOpen }) {
   return (
     <button
-      data-nav
+      data-zone="weather"
       data-weather
       onClick={onOpen}
       className="absolute flex items-center gap-4 rounded-2xl px-4 py-2 text-left focus:outline-none focus:ring-4 focus:ring-sun-500"
@@ -198,7 +199,6 @@ function RadarOverlay({ onClose }) {
         <h2 className="text-3xl font-bold">📡 Radar · {RADAR_NAME}</h2>
         <button
           ref={closeRef}
-          data-nav
           onClick={onClose}
           className="h-11 px-6 text-2xl font-bold bg-white text-gray-900 rounded-full focus:outline-none focus:ring-4 focus:ring-sun-500"
         >
@@ -237,16 +237,38 @@ function DayBox({ day }) {
 }
 
 // The family calendar: this week on the top row, next week below
-function CalendarPanel({ calendar, failed }) {
-  const days = calendar && calendar.calendars.length > 0 ? buildDays(calendar) : null
+function CalendarPanel({ calendar, failed, offset, onMove, onReset }) {
+  const weeks = calendar?.weeks || 2
+  const maxOffset = Math.max(0, weeks - 2)
+  const all = calendar && calendar.calendars.length > 0 ? buildDays(calendar, new Date(), weeks * 7) : null
+  const days = all ? all.slice(offset * 7, offset * 7 + 14) : null
+  const label = days
+    ? `${shortDate(days[0].date)} – ${shortDate(days[days.length - 1].date)}`
+    : ''
+
+  // Up and down move the calendar a week at a time; Enter or Escape goes back to this week
+  const onKeyDown = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); onMove(1, maxOffset) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); onMove(-1, maxOffset) }
+    else if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') { e.preventDefault(); onReset() }
+  }
+
   return (
     <section
-      className="absolute rounded-3xl overflow-hidden flex flex-col"
+      tabIndex={0}
+      data-zone="calendar"
+      onKeyDown={onKeyDown}
+      className="group absolute rounded-3xl overflow-hidden flex flex-col focus:outline-none focus:ring-4 focus:ring-sun-400"
       style={{ left: LEFT_W + 24, right: 24, top: 140, bottom: 24, background: 'rgba(0,0,0,0.42)', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}
     >
       <h2 className="px-5 pt-3 pb-1 text-3xl font-bold flex items-baseline gap-3">
         📅 Family calendar
+        {days && <span className="text-xl font-semibold text-white/80">{label}</span>}
+        {offset > 0 && <span className="text-lg font-semibold text-sun-300">(not this week)</span>}
         {failed && <span className="text-lg font-medium text-sun-300">(can&apos;t refresh right now)</span>}
+        {days && maxOffset > 0 && (
+          <span className="ml-auto hidden group-focus:inline text-lg font-semibold text-sun-300">▲ ▼ change week</span>
+        )}
       </h2>
       {calendar?.errors?.length > 0 && (
         <p className="mx-4 mb-1 px-3 py-1 rounded-lg bg-red-900/70 text-base font-semibold">
@@ -265,6 +287,10 @@ function CalendarPanel({ calendar, failed }) {
     </section>
   )
 }
+
+// "Dec 13" from "2026-12-13"
+const shortDate = (dateStr) =>
+  new Date(`${dateStr}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 // One line of text that shrinks (down to a minimum) until it fits the space it has
 function FitText({ text, max = 17, min = 13, className = '' }) {
@@ -321,13 +347,34 @@ function useMoreBelow(ref, deps) {
 
 function ChildPanel({ child, items, pets, busyKey, onDone }) {
   const list = sortForBoard(items)
-  const todo = list.filter(i => i.state === 'ready').length
+  const ready = list.filter(i => i.state === 'ready')
+  const [sel, setSel] = useState(0)
+  const selIdx = Math.min(sel, Math.max(0, ready.length - 1))
+  const selId = ready[selIdx]?.chore.id
   const scroller = useRef(null)
   const more = useMoreBelow(scroller, [list.length])
 
+  // Keep the selected chore in view
+  useEffect(() => {
+    scroller.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [selId, list.length])
+
+  // Up and down pick a chore; Enter marks it done. Left, right and Tab move between windows (see the board).
+  const onKeyDown = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(selIdx + 1, ready.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(selIdx - 1, 0)) }
+    else if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && ready[selIdx]) {
+      e.preventDefault()
+      onDone(child, ready[selIdx].chore)
+    }
+  }
+
   return (
     <section
-      className="flex-1 min-h-0 rounded-2xl p-3 flex flex-col text-white"
+      tabIndex={0}
+      data-zone="child"
+      onKeyDown={onKeyDown}
+      className="group flex-1 min-h-0 rounded-2xl p-3 flex flex-col text-white focus:outline-none focus-within:ring-4 focus-within:ring-sun-400"
       style={{ background: 'rgba(0,0,0,0.45)', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}
     >
       <header className="flex items-center gap-3 mb-2">
@@ -339,7 +386,7 @@ function ChildPanel({ child, items, pets, busyKey, onDone }) {
           </span>
         )}
         <span className="ml-auto text-lg font-semibold text-sun-300 whitespace-nowrap">
-          {todo > 0 ? `${todo} to do` : 'All done! 🎉'}
+          {ready.length > 0 ? `${ready.length} to do` : 'All done! 🎉'}
         </span>
       </header>
 
@@ -348,19 +395,25 @@ function ChildPanel({ child, items, pets, busyKey, onDone }) {
           {list.map(({ chore, state }) => {
             const key = `${child.id}:${chore.id}`
             const icon = KIND_ICON[chore.kind]
+            const isSel = state === 'ready' && chore.id === selId
             return (
-              <div key={key} className="h-[48px] shrink-0 flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 pl-2.5 pr-2 focus-within:border-sun-400 focus-within:bg-white/20">
+              <div
+                key={key}
+                data-selected={isSel}
+                className={`h-[48px] shrink-0 flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 pl-2.5 pr-2 ${
+                  isSel ? 'group-focus-within:border-sun-400 group-focus-within:bg-white/25' : ''
+                }`}
+              >
                 <div className="flex-1 min-w-0">
                   <FitText text={icon ? `${icon} ${chore.name}` : chore.name} className="font-semibold leading-tight" />
                   <p className="text-xs leading-none mt-0.5 text-sun-300">+{chore.token_reward} tokens</p>
                 </div>
                 {state === 'ready' ? (
                   <button
-                    data-nav
-                    onClick={() => onDone(child, chore)}
+                    tabIndex={-1}
+                    onClick={() => { setSel(ready.findIndex(r => r.chore.id === chore.id)); onDone(child, chore) }}
                     disabled={busyKey === key}
-                    className="shrink-0 h-7 px-2.5 text-sm font-bold bg-sage-600 text-white rounded-full
-                               focus:outline-none focus:ring-2 focus:ring-sun-400 focus:bg-sage-500 hover:bg-sage-500 disabled:opacity-50"
+                    className="shrink-0 h-7 px-2.5 text-sm font-bold bg-sage-600 text-white rounded-full hover:bg-sage-500 disabled:opacity-50"
                     style={{ textShadow: 'none' }}
                   >
                     Done ✓
@@ -397,7 +450,8 @@ export default function KioskPage() {
   const [calendar, setCalendar] = useState(null)
   const [calendarFailed, setCalendarFailed] = useState(false)
   const toastTimer = useRef(null)
-  const refocus = useRef(null) // position in the list of Done buttons to focus again after a refresh
+  const [calOffset, setCalOffset] = useState(0) // how many weeks the calendar is scrolled forward
+  const calTimer = useRef(null)
 
   // ?kiosk&signout signs the display out (to switch accounts)
   useEffect(() => {
@@ -434,7 +488,18 @@ export default function KioskPage() {
     return () => { clearInterval(refresh); clearTimeout(reload) }
   }, [session, load])
 
-  useEffect(() => () => clearTimeout(toastTimer.current), [])
+  useEffect(() => () => { clearTimeout(toastTimer.current); clearTimeout(calTimer.current) }, [])
+
+  // Scroll the calendar by a week; after a minute with no key press it goes back to this week
+  const moveCalendar = useCallback((delta, max) => {
+    setCalOffset(o => Math.max(0, Math.min(max, o + delta)))
+    clearTimeout(calTimer.current)
+    calTimer.current = setTimeout(() => setCalOffset(0), CAL_RESET_MS)
+  }, [])
+  const resetCalendar = useCallback(() => {
+    clearTimeout(calTimer.current)
+    setCalOffset(0)
+  }, [])
 
   // Weather: now, then every 15 minutes. If it fails, the last good reading stays up.
   useEffect(() => {
@@ -473,24 +538,17 @@ export default function KioskPage() {
     setTimeout(() => document.querySelector('[data-weather]')?.focus(), 0)
   }, [])
 
-  // After the board changes, keep the keyboard focus on a sensible Done button
+  // Start with the first window selected so the keyboard works straight away
   const firstFocus = useRef(false)
   useEffect(() => {
-    if (!board) return
-    const buttons = [...document.querySelectorAll('[data-nav]')]
-    if (!firstFocus.current) {
+    if (board && !firstFocus.current) {
       firstFocus.current = true
-      buttons[0]?.focus()
-    } else if (refocus.current !== null) {
-      buttons[Math.min(refocus.current, buttons.length - 1)]?.focus()
+      document.querySelector('[data-zone]')?.focus()
     }
-    refocus.current = null
   }, [board])
 
   const markDone = async (child, chore) => {
     const key = `${child.id}:${chore.id}`
-    const buttons = [...document.querySelectorAll('[data-nav]')]
-    refocus.current = Math.max(0, buttons.indexOf(document.activeElement))
     setBusyKey(key)
     const { error: rpcError } = await supabase.rpc('kiosk_submit_chore', { p_child_id: child.id, p_chore_id: chore.id })
     setBusyKey(null)
@@ -500,22 +558,21 @@ export default function KioskPage() {
     await load()
   }
 
-  // Arrow keys step through the Done buttons, the same order as Tab
+  // Left and right (like Tab) move between the windows: each child, the weather, the calendar.
+  // Inside a window, up and down pick a chore or change the calendar week (handled by that window).
   const onKeyDown = (e) => {
-    if (e.key === 'Escape' && radarOpen) {
-      closeRadar()
+    if (radarOpen) {
+      if (e.key === 'Escape') closeRadar()
       return
     }
-    const buttons = [...document.querySelectorAll('[data-nav]')]
-    const at = buttons.indexOf(document.activeElement)
-    if (at < 0) return
-    let next = null
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = buttons[(at + 1) % buttons.length]
-    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = buttons[(at - 1 + buttons.length) % buttons.length]
-    if (next) {
-      e.preventDefault()
-      next.focus()
-    }
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    const zones = [...document.querySelectorAll('[data-zone]')]
+    if (zones.length === 0) return
+    const here = zones.indexOf(document.activeElement?.closest?.('[data-zone]'))
+    const step = e.key === 'ArrowRight' ? 1 : -1
+    const next = here < 0 ? zones[0] : zones[(here + step + zones.length) % zones.length]
+    e.preventDefault()
+    next.focus()
   }
 
   if (session === 'checking') {
@@ -544,7 +601,7 @@ export default function KioskPage() {
 
       <Clock />
       <WeatherWidget weather={weather} failed={weatherFailed} onOpen={() => setRadarOpen(true)} />
-      <CalendarPanel calendar={calendar} failed={calendarFailed} />
+      <CalendarPanel calendar={calendar} failed={calendarFailed} offset={calOffset} onMove={moveCalendar} onReset={resetCalendar} />
       {radarOpen && <RadarOverlay onClose={closeRadar} />}
 
       {error && (
