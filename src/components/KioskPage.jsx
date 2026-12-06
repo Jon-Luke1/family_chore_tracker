@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
-import { boardFor } from '../lib/kiosk'
+import { boardFor, sortForBoard } from '../lib/kiosk'
 import { CHORE_KINDS } from '../lib/choreKinds'
 import Avatar from './Avatar'
+import { buildDays } from '../lib/calendar'
 import { fetchWeather, RADAR_URL, RADAR_NAME, PLACE } from '../lib/weather'
 
 // The kitchen TV (about 20 inches, 1280x720, read from a couple of feet away). The whole screen is
@@ -14,20 +15,19 @@ import { fetchWeather, RADAR_URL, RADAR_NAME, PLACE } from '../lib/weather'
 const STAGE_W = 1280
 const STAGE_H = 720
 const LEFT_W = 427 // one third
-const ROWS = 4 // chores shown per child; the rest wait behind "+N more"
 const REFRESH_MS = 30000
 const RELOAD_MS = 6 * 60 * 60 * 1000 // reload now and then so the TV picks up new versions of the app
 const PHOTO_MS = 10 * 60 * 1000 // new landscape every 10 minutes
 const WEATHER_MS = 15 * 60 * 1000
 const RADAR_OPEN_MS = 3 * 60 * 1000 // the radar closes itself after a few minutes
-const CALENDAR_URL = import.meta.env.VITE_KIOSK_CALENDAR_URL // optional: a calendar page to embed
+const CALENDAR_MS = 15 * 60 * 1000
+const MAX_EVENTS = 5 // events shown in one day box
 
 // Public-domain (CC0) landscapes, see public/kiosk-backgrounds/CREDITS.md
 const PHOTOS = ['beach', 'snowy-peaks', 'misty-ridges', 'mountain-lake', 'sunset-tree', 'dawn-mist', 'autumn-lake']
   .map(name => `${import.meta.env.BASE_URL}kiosk-backgrounds/${name}.jpg`)
 
 const KIND_ICON = { goal: CHORE_KINDS.goal.icon, challenge: CHORE_KINDS.challenge.icon }
-const STATE_ORDER = { ready: 0, later: 1, pending: 2 }
 
 function KioskLogin({ onDone }) {
   const [email, setEmail] = useState('')
@@ -210,70 +210,126 @@ function RadarOverlay({ onClose }) {
   )
 }
 
-function CalendarPanel() {
+// A little box for one day in the two-week calendar
+function DayBox({ day }) {
+  const extra = day.events.length > MAX_EVENTS ? day.events.length - (MAX_EVENTS - 1) : 0
+  const shown = extra ? day.events.slice(0, MAX_EVENTS - 1) : day.events
+  return (
+    <div
+      className={`min-w-0 min-h-0 overflow-hidden rounded-lg px-1.5 py-1 ${day.isToday ? 'border-2 border-sun-400 bg-white/20' : 'border border-white/15 bg-white/5'} ${day.isPast ? 'opacity-50' : ''}`}
+    >
+      <p className="flex items-baseline gap-1 leading-none mb-1">
+        <span className="text-base font-semibold text-white/80">{day.weekday}</span>
+        <span className={`text-2xl font-bold ${day.isToday ? 'text-sun-300' : ''}`}>{day.day}</span>
+      </p>
+      <div className="flex flex-col gap-1">
+        {shown.map((e, i) => (
+          <p key={i} className="text-[15px] leading-tight pl-1.5 line-clamp-2" style={{ borderLeft: `4px solid ${e.color}` }}>
+            {e.time && <span className="font-semibold text-white/80">{e.time} </span>}{e.title}
+          </p>
+        ))}
+        {extra > 0 && <p className="text-[15px] font-semibold text-sun-300">+{extra} more</p>}
+      </div>
+    </div>
+  )
+}
+
+// The family calendar: this week on the top row, next week below
+function CalendarPanel({ calendar, failed }) {
+  const days = calendar && calendar.calendars.length > 0 ? buildDays(calendar) : null
   return (
     <section
       className="absolute rounded-3xl overflow-hidden flex flex-col"
-      style={{ left: LEFT_W + 24, right: 24, top: 140, bottom: 24, background: 'rgba(0,0,0,0.42)' }}
+      style={{ left: LEFT_W + 24, right: 24, top: 140, bottom: 24, background: 'rgba(0,0,0,0.42)', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}
     >
-      <h2 className="px-6 pt-4 pb-2 text-3xl font-bold">📅 Family calendar</h2>
-      {CALENDAR_URL ? (
-        <iframe title="Family calendar" src={CALENDAR_URL} className="flex-1 w-full border-0 bg-white" />
+      <h2 className="px-5 pt-3 pb-1 text-3xl font-bold flex items-baseline gap-3">
+        📅 Family calendar
+        {failed && <span className="text-lg font-medium text-sun-300">(can&apos;t refresh right now)</span>}
+      </h2>
+      {days ? (
+        <div className="flex-1 min-h-0 grid grid-cols-7 grid-rows-2 gap-1.5 px-3 pb-3">
+          {days.map(day => <DayBox key={day.date} day={day} />)}
+        </div>
       ) : (
         <div className="flex-1 flex items-center justify-center text-center px-6 text-2xl text-white/80">
-          The family calendar will show up here.
+          {calendar ? 'No calendars are connected yet.' : failed ? 'The calendar isn\'t connected yet.' : 'Loading the calendar...'}
         </div>
       )}
     </section>
   )
 }
 
+// Shows a "more below" hint when a list can scroll further down
+function useMoreBelow(ref, deps) {
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const check = () => setMore(el.scrollHeight - el.clientHeight - el.scrollTop > 6)
+    check()
+    el.addEventListener('scroll', check)
+    const obs = new ResizeObserver(check)
+    obs.observe(el)
+    return () => { el.removeEventListener('scroll', check); obs.disconnect() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps)
+  return more
+}
+
 function ChildPanel({ child, items, busyKey, onDone }) {
-  // Things to do first, then what's not available yet, then what's already been sent
-  const sorted = [...items].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state])
-  const shown = sorted.slice(0, ROWS)
-  const hidden = sorted.length - shown.length
-  const todo = items.filter(i => i.state === 'ready').length
+  const list = sortForBoard(items)
+  const todo = list.filter(i => i.state === 'ready').length
+  const scroller = useRef(null)
+  const more = useMoreBelow(scroller, [list.length])
 
   return (
-    <section className="flex-1 min-h-0 rounded-2xl bg-white/95 p-3 flex flex-col text-gray-800 shadow-xl">
+    <section
+      className="flex-1 min-h-0 rounded-2xl p-3 flex flex-col text-white"
+      style={{ background: 'rgba(0,0,0,0.45)', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}
+    >
       <header className="flex items-center gap-3 mb-2">
         <Avatar childId={child.id} name={child.name} size={44} />
-        <h2 className="text-3xl font-bold text-forest-800 leading-none">{child.name}</h2>
-        <span className="ml-auto text-xl font-semibold text-sage-700">
+        <h2 className="text-3xl font-bold leading-none">{child.name}</h2>
+        <span className="ml-auto text-xl font-semibold text-sun-300">
           {todo > 0 ? `${todo} to do` : 'All done! 🎉'}
         </span>
       </header>
 
-      <div className="flex flex-col gap-1.5">
-        {shown.map(({ chore, state, label }) => {
-          const key = `${child.id}:${chore.id}`
-          const icon = KIND_ICON[chore.kind]
-          return (
-            <div key={key} className="h-[52px] shrink-0 flex items-center gap-2 rounded-xl border-2 border-sage-100 bg-white pl-3 pr-2 focus-within:border-sun-500">
-              <p className="flex-1 min-w-0 text-xl font-semibold leading-tight line-clamp-2">
-                {icon && <span className="mr-1">{icon}</span>}{chore.name}
-              </p>
-              {state === 'ready' ? (
-                <button
-                  data-nav
-                  onClick={() => onDone(child, chore)}
-                  disabled={busyKey === key}
-                  className="shrink-0 h-10 px-4 text-xl font-bold bg-sage-600 text-white rounded-full transition-transform
-                             focus:outline-none focus:ring-4 focus:ring-sun-500 focus:scale-105 hover:bg-sage-700 disabled:opacity-50"
-                >
-                  Done ✓
-                </button>
-              ) : state === 'pending' ? (
-                <span className="shrink-0 px-3 py-1.5 text-lg font-semibold bg-sun-100 text-sun-800 rounded-full">Sent ⏳</span>
-              ) : (
-                <span className="shrink-0 px-3 py-1.5 text-lg font-medium bg-gray-100 text-gray-500 rounded-full">{label}</span>
-              )}
-            </div>
-          )
-        })}
-        {hidden > 0 && (
-          <p className="text-lg font-semibold text-sage-700 text-center">+ {hidden} more after these</p>
+      <div className="relative flex-1 min-h-0">
+        <div ref={scroller} className="kiosk-scroll h-full overflow-y-auto pr-1 flex flex-col gap-1.5">
+          {list.map(({ chore, state }) => {
+            const key = `${child.id}:${chore.id}`
+            const icon = KIND_ICON[chore.kind]
+            return (
+              <div key={key} className="h-[52px] shrink-0 flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 pl-3 pr-2 focus-within:border-sun-400 focus-within:bg-white/20">
+                <p className="flex-1 min-w-0 text-xl font-semibold leading-tight line-clamp-2">
+                  {icon && <span className="mr-1">{icon}</span>}{chore.name}
+                </p>
+                {state === 'ready' ? (
+                  <button
+                    data-nav
+                    onClick={() => onDone(child, chore)}
+                    disabled={busyKey === key}
+                    className="shrink-0 h-10 px-4 text-xl font-bold bg-sage-600 text-white rounded-full transition-transform
+                               focus:outline-none focus:ring-4 focus:ring-sun-500 focus:scale-105 hover:bg-sage-500 disabled:opacity-50"
+                    style={{ textShadow: 'none' }}
+                  >
+                    Done ✓
+                  </button>
+                ) : (
+                  <span className="shrink-0 px-3 py-1.5 text-lg font-semibold bg-sun-400 text-forest-900 rounded-full" style={{ textShadow: 'none' }}>
+                    Sent ⏳
+                  </span>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        {more && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-9 flex items-end justify-center rounded-b-xl text-lg font-semibold"
+               style={{ background: 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.65))' }}>
+            ▼ more
+          </div>
         )}
       </div>
     </section>
@@ -289,6 +345,8 @@ export default function KioskPage() {
   const [weather, setWeather] = useState(null)
   const [weatherFailed, setWeatherFailed] = useState(false)
   const [radarOpen, setRadarOpen] = useState(false)
+  const [calendar, setCalendar] = useState(null)
+  const [calendarFailed, setCalendarFailed] = useState(false)
   const toastTimer = useRef(null)
   const refocus = useRef(null) // position in the list of Done buttons to focus again after a refresh
 
@@ -338,6 +396,25 @@ export default function KioskPage() {
       .catch(() => { if (alive) setWeatherFailed(true) })
     get()
     const t = setInterval(get, WEATHER_MS)
+    return () => { alive = false; clearInterval(t) }
+  }, [session])
+
+  // Calendar: now, then every 15 minutes (fetched by the kiosk-calendar function, see supabase/functions)
+  useEffect(() => {
+    if (session !== 'in') return
+    let alive = true
+    const get = async () => {
+      const { data, error: fnError } = await supabase.functions.invoke('kiosk-calendar')
+      if (!alive) return
+      if (fnError || !data || data.error) {
+        setCalendarFailed(true)
+      } else {
+        setCalendar(data)
+        setCalendarFailed(false)
+      }
+    }
+    get()
+    const t = setInterval(get, CALENDAR_MS)
     return () => { alive = false; clearInterval(t) }
   }, [session])
 
@@ -418,7 +495,7 @@ export default function KioskPage() {
 
       <Clock />
       <WeatherWidget weather={weather} failed={weatherFailed} onOpen={() => setRadarOpen(true)} />
-      <CalendarPanel />
+      <CalendarPanel calendar={calendar} failed={calendarFailed} />
       {radarOpen && <RadarOverlay onClose={closeRadar} />}
 
       {error && (

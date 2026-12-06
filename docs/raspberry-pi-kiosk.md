@@ -118,9 +118,16 @@ from then on. Reboot once more to check it comes straight back to the chore boar
 ## What's on the screen
 - The page is designed for a 20-inch 1280x720 TV and scales to any 16:9 screen, so nothing scrolls.
 - The **left third** has one panel per child, in alphabetical order (Elliott on top, Emerson below).
-  Each shows up to four chores at a time. If there are more, it says "+ N more after these" and
-  the next ones appear as the first ones are finished. Chores that are already sent for approval
-  or not available yet sort to the bottom.
+  Each panel scrolls on its own when there are more chores than fit (a "▼ more" hint shows at the
+  bottom, and Tab or the arrow keys scroll it for you). Chores are listed most relevant first:
+  1. daily chores that are inside their morning or evening window right now,
+  2. the other daily chores,
+  3. weekly and one-time chores,
+  4. goals, then challenges,
+  5. chores already sent to a parent ("Sent ⏳").
+
+  Chores that aren't available right now (a morning-only chore in the afternoon, a weekday-only
+  chore on Saturday) are left off the board until they are.
 - The rest of the screen shows a landscape photo (changes every 10 minutes), the clock, and the
   family calendar space. The photos are public domain and live in `public/kiosk-backgrounds/`
   (credits are in the `CREDITS.md` there). To use your own, drop 1280x720 JPEGs in that folder
@@ -149,7 +156,55 @@ from then on. Reboot once more to check it comes straight back to the chore boar
 - **If the Wi-Fi drops:** the board shows "Can't reach the chore list right now" and recovers by
   itself when the connection returns.
 
-## Adding the family calendar later
-The right-hand panel is reserved for it. When you're ready, publish your calendar (for example a
-Google Calendar "embed" link) and set `VITE_KIOSK_CALENDAR_URL` to that link where you set the
-other `VITE_` settings for your site build, then redeploy. The panel will show it automatically.
+## Showing the family calendar (this week and next)
+
+The panel under the weather shows two weeks: this week on the top row and next week below, with
+each calendar in its own colour. It reads your Google Calendars through a small private function in
+Supabase. You'll do this once on your computer.
+
+Google's own "embed" link can't be used here: it only works for calendars made public, and it
+can't show two weeks. This route keeps your calendars private.
+
+### 1. Get each calendar's secret address
+Each Google user does this for each calendar they want on the TV:
+1. Open Google Calendar on a computer (calendar.google.com).
+2. Click the gear → **Settings**.
+3. In the left list under **Settings for my calendars**, click the calendar.
+4. Scroll to **Integrate calendar** and copy **Secret address in iCal format**.
+
+Treat these links like passwords: anyone who has one can read every event on that calendar. Don't
+paste them into chat, email or the repository. You can cancel a link any time with **Reset** next
+to it in the same place. (Only a calendar's owner can see its secret address, so each person copies
+their own.)
+
+### 2. Store them as a Supabase secret
+Supabase dashboard → **Edge Functions → Secrets** (or Project Settings → Edge Functions). Add a
+secret called `KIOSK_CALENDARS` whose value is a list like this, one entry per calendar (use your own
+names and colours):
+
+```json
+[
+  {"name": "Jon",  "color": "#60a5fa", "url": "PASTE-JON'S-SECRET-ADDRESS-HERE"},
+  {"name": "Kids", "color": "#fb923c", "url": "PASTE-ANOTHER-SECRET-ADDRESS-HERE"}
+]
+```
+
+To add or remove a calendar later, edit this one secret. No redeploy is needed.
+
+### 3. Deploy the function
+On your computer, in the project folder (you'll sign in to Supabase in the browser the first time;
+your project reference is the part of your Supabase address between `https://` and `.supabase.co`):
+
+```bash
+npx supabase@latest login
+npx supabase@latest functions deploy kiosk-calendar --project-ref YOUR-PROJECT-REF
+```
+
+You also need `supabase/kiosk.sql` to have been run (it provides the check that only the kitchen
+account or a parent can use the function).
+
+### 4. Check it
+Open the `?kiosk` address. After a few seconds the calendar fills in. If it says "The calendar isn't
+connected yet", the function isn't deployed or the secret is missing. Supabase dashboard →
+**Edge Functions → kiosk-calendar → Logs** shows what went wrong. The board refreshes the calendar
+every 15 minutes, and a calendar that can't be read is simply left out.

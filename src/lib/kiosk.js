@@ -52,3 +52,25 @@ export function boardFor(board, child) {
   }
   return out
 }
+
+// The order chores go in on the board, most relevant first:
+//   1. daily chores that are inside their time window right now (e.g. a morning chore, in the morning)
+//   2. the other daily chores
+//   3. weekly and one-time chores
+//   4. goals, then challenges
+//   5. chores already sent to a parent
+// Chores that aren't available right now (wrong day, or outside their morning/evening hours) are left off.
+export function sortForBoard(items) {
+  const rank = ({ chore, state }) => {
+    if (state === 'pending') return 5
+    if (chore.kind === 'goal') return 3
+    if (chore.kind === 'challenge') return 4
+    if (chore.frequency === 'daily') return chore.available_time && chore.available_time !== 'any' ? 0 : 1
+    return 2
+  }
+  return items
+    .filter(i => i.state !== 'later')
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index)
+    .map(x => x.item)
+}
