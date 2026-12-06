@@ -115,6 +115,20 @@ Reboot (`sudo reboot`). The Pi opens the board and shows **Set up the kitchen di
 keyboard, type the kitchen account's email and password, and press Enter. The Pi stays signed in
 from then on. Reboot once more to check it comes straight back to the chore board.
 
+## What's on the screen
+- The page is designed for a 20-inch 1280x720 TV and scales to any 16:9 screen, so nothing scrolls.
+- The **left third** has one panel per child, in alphabetical order (Elliott on top, Emerson below).
+  Each shows up to four chores at a time. If there are more, it says "+ N more after these" and
+  the next ones appear as the first ones are finished. Chores that are already sent for approval
+  or not available yet sort to the bottom.
+- The rest of the screen shows a landscape photo (changes every 10 minutes), the clock, and the
+  family calendar space. The photos are public domain and live in `public/kiosk-backgrounds/`
+  (credits are in the `CREDITS.md` there). To use your own, drop 1280x720 JPEGs in that folder
+  and update the list at the top of `src/components/KioskPage.jsx`.
+- If the edges of the picture are cut off on the TV (overscan) or the text looks the wrong size,
+  open `sudo raspi-config` → **Display Options** and adjust the resolution (try 1280x720), or turn
+  off "overscan" / "picture size" in the TV's own menu (look for "Just Scan" or "Screen Fit").
+
 ## Using it
 - **Tab / Shift+Tab** move between the Done buttons (a big yellow ring shows where you are).
 - **Arrow keys** move up and down a child's list and left and right between children.

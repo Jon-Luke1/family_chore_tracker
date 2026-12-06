@@ -4,12 +4,27 @@ import { boardFor } from '../lib/kiosk'
 import { CHORE_KINDS } from '../lib/choreKinds'
 import Avatar from './Avatar'
 
-// The kitchen TV: every child's chores side by side, a spot for the family calendar, and big
-// buttons that work with a keyboard (Tab / arrow keys / Enter) or a mouse. Open it with ?kiosk
-// at the end of the site's address. Signs in as the limited kitchen account (supabase/kiosk.sql).
+// The kitchen TV (about 20 inches, 1280x720, read from a couple of feet away). The whole screen is
+// a fixed 1280x720 stage that is scaled to fit whatever the TV reports, so nothing ever scrolls:
+//   left third   one chore panel per child (Elliott on top, Emerson below: alphabetical)
+//   the rest     a landscape photo, the clock, and a spot for the family calendar
+// Open it with ?kiosk at the end of the site's address. It signs in as the limited kitchen
+// account (supabase/kiosk.sql). Works with a keyboard (Tab / arrow keys / Enter) or a mouse.
+const STAGE_W = 1280
+const STAGE_H = 720
+const LEFT_W = 427 // one third
+const ROWS = 4 // chores shown per child; the rest wait behind "+N more"
 const REFRESH_MS = 30000
 const RELOAD_MS = 6 * 60 * 60 * 1000 // reload now and then so the TV picks up new versions of the app
+const PHOTO_MS = 10 * 60 * 1000 // new landscape every 10 minutes
 const CALENDAR_URL = import.meta.env.VITE_KIOSK_CALENDAR_URL // optional: a calendar page to embed
+
+// Public-domain (CC0) landscapes, see public/kiosk-backgrounds/CREDITS.md
+const PHOTOS = ['beach', 'snowy-peaks', 'misty-ridges', 'mountain-lake', 'sunset-tree', 'dawn-mist', 'autumn-lake']
+  .map(name => `${import.meta.env.BASE_URL}kiosk-backgrounds/${name}.jpg`)
+
+const KIND_ICON = { goal: CHORE_KINDS.goal.icon, challenge: CHORE_KINDS.challenge.icon }
+const STATE_ORDER = { ready: 0, later: 1, pending: 2 }
 
 function KioskLogin({ onDone }) {
   const [email, setEmail] = useState('')
@@ -39,28 +54,78 @@ function KioskLogin({ onDone }) {
 
   return (
     <div className="min-h-screen bg-forest-800 flex items-center justify-center p-6">
-      <form onSubmit={submit} className="bg-white rounded-3xl p-10 w-full max-w-xl space-y-5">
+      <form onSubmit={submit} className="bg-white rounded-3xl p-8 w-full max-w-xl space-y-4">
         <h1 className="text-3xl font-bold text-forest-800 text-center">📺 Set up the kitchen display</h1>
         <p className="text-gray-500 text-center">Sign in once with the kitchen account. This screen stays signed in.</p>
         {error && <div className="bg-red-50 text-red-600 p-3 rounded-xl">{error}</div>}
         <input
           type="email" value={email} onChange={e => setEmail(e.target.value)} required autoFocus
           placeholder="Kitchen account email" autoComplete="username"
-          className="w-full px-5 py-4 text-xl border rounded-2xl focus:outline-none focus:ring-4 focus:ring-sun-500"
+          className="w-full px-5 py-3 text-xl border rounded-2xl focus:outline-none focus:ring-4 focus:ring-sun-500"
         />
         <input
           type="password" value={password} onChange={e => setPassword(e.target.value)} required
           placeholder="Password" autoComplete="current-password"
-          className="w-full px-5 py-4 text-xl border rounded-2xl focus:outline-none focus:ring-4 focus:ring-sun-500"
+          className="w-full px-5 py-3 text-xl border rounded-2xl focus:outline-none focus:ring-4 focus:ring-sun-500"
         />
         <button
           type="submit" disabled={busy}
-          className="w-full py-4 text-xl font-semibold bg-sage-600 text-white rounded-full focus:outline-none focus:ring-4 focus:ring-sun-500 disabled:opacity-50"
+          className="w-full py-3 text-xl font-semibold bg-sage-600 text-white rounded-full focus:outline-none focus:ring-4 focus:ring-sun-500 disabled:opacity-50"
         >
           {busy ? 'Signing in...' : 'Sign in'}
         </button>
       </form>
     </div>
+  )
+}
+
+// Scales the fixed 1280x720 stage to fit the screen (black bars if it isn't exactly 16:9)
+function Stage({ children, onKeyDown }) {
+  const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
+  useEffect(() => {
+    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  const scale = Math.min(size.w / STAGE_W, size.h / STAGE_H)
+  return (
+    <div className="fixed inset-0 bg-black overflow-hidden" onKeyDown={onKeyDown}>
+      <div
+        className="absolute overflow-hidden text-white"
+        style={{
+          width: STAGE_W, height: STAGE_H,
+          left: (size.w - STAGE_W * scale) / 2, top: (size.h - STAGE_H * scale) / 2,
+          transform: `scale(${scale})`, transformOrigin: 'top left',
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+// Two layers that cross-fade whenever the photo changes
+function Backdrop() {
+  const start = Math.floor(Date.now() / PHOTO_MS) % PHOTOS.length
+  const [index, setIndex] = useState(start)
+  useEffect(() => {
+    const t = setInterval(() => setIndex(i => (i + 1) % PHOTOS.length), PHOTO_MS)
+    return () => clearInterval(t)
+  }, [])
+  useEffect(() => { new Image().src = PHOTOS[(index + 1) % PHOTOS.length] }, [index]) // load the next one early
+  return (
+    <>
+      {PHOTOS.map((src, i) => (
+        <div
+          key={src}
+          className="absolute inset-0 bg-cover bg-center transition-opacity duration-[2000ms]"
+          style={{ backgroundImage: `url(${src})`, opacity: i === index ? 1 : 0 }}
+        />
+      ))}
+      {/* Darken the left third so the chore panels stand out, and the top for the clock */}
+      <div className="absolute inset-0" style={{ background: 'linear-gradient(90deg, rgba(0,0,0,0.45) 0, rgba(0,0,0,0.3) 427px, rgba(0,0,0,0.05) 700px)' }} />
+      <div className="absolute inset-x-0 top-0 h-40" style={{ background: 'linear-gradient(rgba(0,0,0,0.5), rgba(0,0,0,0))' }} />
+    </>
   )
 }
 
@@ -71,21 +136,28 @@ function Clock() {
     return () => clearInterval(t)
   }, [])
   return (
-    <div className="text-right">
-      <p className="text-5xl font-bold tabular-nums">{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</p>
-      <p className="text-xl text-sage-300">{now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</p>
+    <div className="absolute right-6 top-4 text-right" style={{ textShadow: '0 2px 8px rgba(0,0,0,0.7)' }}>
+      <p className="text-7xl font-bold tabular-nums leading-none">
+        {now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+      </p>
+      <p className="text-3xl font-semibold mt-1">
+        {now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}
+      </p>
     </div>
   )
 }
 
 function CalendarPanel() {
   return (
-    <section className="rounded-3xl bg-white/95 overflow-hidden flex flex-col min-h-[24rem]">
-      <h2 className="px-6 pt-5 pb-3 text-3xl font-bold text-forest-800">📅 Family calendar</h2>
+    <section
+      className="absolute rounded-3xl overflow-hidden flex flex-col"
+      style={{ left: LEFT_W + 24, right: 24, top: 140, bottom: 24, background: 'rgba(0,0,0,0.42)' }}
+    >
+      <h2 className="px-6 pt-4 pb-2 text-3xl font-bold">📅 Family calendar</h2>
       {CALENDAR_URL ? (
-        <iframe title="Family calendar" src={CALENDAR_URL} className="flex-1 w-full border-0" />
+        <iframe title="Family calendar" src={CALENDAR_URL} className="flex-1 w-full border-0 bg-white" />
       ) : (
-        <div className="flex-1 flex items-center justify-center text-center px-6 text-gray-400 text-xl">
+        <div className="flex-1 flex items-center justify-center text-center px-6 text-2xl text-white/80">
           The family calendar will show up here.
         </div>
       )}
@@ -93,57 +165,54 @@ function CalendarPanel() {
   )
 }
 
-function ChildColumn({ child, items, colIndex, busyKey, onDone }) {
-  const groups = [
-    { key: 'chore', title: null, list: items.filter(i => !i.chore.kind || i.chore.kind === 'chore') },
-    { key: 'goal', title: `${CHORE_KINDS.goal.icon} Goals`, list: items.filter(i => i.chore.kind === 'goal') },
-    { key: 'challenge', title: `${CHORE_KINDS.challenge.icon} Challenges`, list: items.filter(i => i.chore.kind === 'challenge') },
-  ].filter(g => g.list.length > 0)
-  let row = -1
+function ChildPanel({ child, items, busyKey, onDone }) {
+  // Things to do first, then what's not available yet, then what's already been sent
+  const sorted = [...items].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state])
+  const shown = sorted.slice(0, ROWS)
+  const hidden = sorted.length - shown.length
+  const todo = items.filter(i => i.state === 'ready').length
 
   return (
-    <section className="rounded-3xl bg-white/95 p-6 flex flex-col gap-4">
-      <header className="flex items-center gap-4">
-        <Avatar childId={child.id} name={child.name} size={72} />
-        <h2 className="text-4xl font-bold text-forest-800">{child.name}</h2>
+    <section className="flex-1 min-h-0 rounded-2xl bg-white/95 p-3 flex flex-col text-gray-800 shadow-xl">
+      <header className="flex items-center gap-3 mb-2">
+        <Avatar childId={child.id} name={child.name} size={44} />
+        <h2 className="text-3xl font-bold text-forest-800 leading-none">{child.name}</h2>
+        <span className="ml-auto text-xl font-semibold text-sage-700">
+          {todo > 0 ? `${todo} to do` : 'All done! 🎉'}
+        </span>
       </header>
 
-      {groups.map(g => (
-        <div key={g.key} className="space-y-3">
-          {g.title && <h3 className="text-2xl font-semibold text-forest-700">{g.title}</h3>}
-          {g.list.map(({ chore, state, label }) => {
-            const key = `${child.id}:${chore.id}`
-            if (state === 'ready') row += 1
-            return (
-              <div key={key} className="flex items-center justify-between gap-4 rounded-2xl border-2 border-sage-100 bg-white px-5 py-4">
-                <div className="min-w-0">
-                  <p className="text-2xl font-semibold text-gray-800">{chore.name}</p>
-                  {chore.description && <p className="text-lg text-gray-500 truncate">{chore.description}</p>}
-                </div>
-                {state === 'ready' ? (
-                  <button
-                    data-col={colIndex}
-                    data-row={row}
-                    onClick={() => onDone(child, chore, colIndex, row)}
-                    disabled={busyKey === key}
-                    className="shrink-0 px-8 py-4 text-2xl font-bold bg-sage-600 text-white rounded-full transition-all
-                               focus:outline-none focus:ring-8 focus:ring-sun-500 focus:scale-105 hover:bg-sage-700 disabled:opacity-50"
-                  >
-                    Done ✓
-                  </button>
-                ) : state === 'pending' ? (
-                  <span className="shrink-0 px-5 py-3 text-xl font-semibold bg-sun-100 text-sun-700 rounded-full">Sent ⏳</span>
-                ) : (
-                  <span className="shrink-0 px-5 py-3 text-xl bg-gray-100 text-gray-400 rounded-full">{label}</span>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      ))}
-      {items.length === 0 && (
-        <p className="text-2xl text-sage-700 text-center py-10">All done! 🎉</p>
-      )}
+      <div className="flex flex-col gap-1.5">
+        {shown.map(({ chore, state, label }) => {
+          const key = `${child.id}:${chore.id}`
+          const icon = KIND_ICON[chore.kind]
+          return (
+            <div key={key} className="h-[52px] shrink-0 flex items-center gap-2 rounded-xl border-2 border-sage-100 bg-white pl-3 pr-2 focus-within:border-sun-500">
+              <p className="flex-1 min-w-0 text-xl font-semibold leading-tight line-clamp-2">
+                {icon && <span className="mr-1">{icon}</span>}{chore.name}
+              </p>
+              {state === 'ready' ? (
+                <button
+                  data-nav
+                  onClick={() => onDone(child, chore)}
+                  disabled={busyKey === key}
+                  className="shrink-0 h-10 px-4 text-xl font-bold bg-sage-600 text-white rounded-full transition-transform
+                             focus:outline-none focus:ring-4 focus:ring-sun-500 focus:scale-105 hover:bg-sage-700 disabled:opacity-50"
+                >
+                  Done ✓
+                </button>
+              ) : state === 'pending' ? (
+                <span className="shrink-0 px-3 py-1.5 text-lg font-semibold bg-sun-100 text-sun-800 rounded-full">Sent ⏳</span>
+              ) : (
+                <span className="shrink-0 px-3 py-1.5 text-lg font-medium bg-gray-100 text-gray-500 rounded-full">{label}</span>
+              )}
+            </div>
+          )
+        })}
+        {hidden > 0 && (
+          <p className="text-lg font-semibold text-sage-700 text-center">+ {hidden} more after these</p>
+        )}
+      </div>
     </section>
   )
 }
@@ -155,7 +224,7 @@ export default function KioskPage() {
   const [toast, setToast] = useState('')
   const [busyKey, setBusyKey] = useState(null)
   const toastTimer = useRef(null)
-  const refocus = useRef(null) // button to focus again after the board refreshes
+  const refocus = useRef(null) // position in the list of Done buttons to focus again after a refresh
 
   // ?kiosk&signout signs the display out (to switch accounts)
   useEffect(() => {
@@ -194,54 +263,41 @@ export default function KioskPage() {
 
   useEffect(() => () => clearTimeout(toastTimer.current), [])
 
-  // Put the keyboard focus back on a sensible button after the board changes
-  useEffect(() => {
-    const spot = refocus.current
-    if (!spot || !board) return
-    refocus.current = null
-    const inCol = [...document.querySelectorAll(`[data-col="${spot.col}"]`)]
-    const target = inCol.find(b => Number(b.dataset.row) >= spot.row) || inCol[inCol.length - 1]
-      || document.querySelector('[data-col]')
-    target?.focus()
-  }, [board])
-
-  // First load: start on the first Done button so Enter works right away
+  // After the board changes, keep the keyboard focus on a sensible Done button
   const firstFocus = useRef(false)
   useEffect(() => {
-    if (board && !firstFocus.current) {
+    if (!board) return
+    const buttons = [...document.querySelectorAll('[data-nav]')]
+    if (!firstFocus.current) {
       firstFocus.current = true
-      document.querySelector('[data-col]')?.focus()
+      buttons[0]?.focus()
+    } else if (refocus.current !== null) {
+      buttons[Math.min(refocus.current, buttons.length - 1)]?.focus()
     }
+    refocus.current = null
   }, [board])
 
-  const markDone = async (child, chore, col, row) => {
+  const markDone = async (child, chore) => {
     const key = `${child.id}:${chore.id}`
+    const buttons = [...document.querySelectorAll('[data-nav]')]
+    refocus.current = Math.max(0, buttons.indexOf(document.activeElement))
     setBusyKey(key)
     const { error: rpcError } = await supabase.rpc('kiosk_submit_chore', { p_child_id: child.id, p_chore_id: chore.id })
     setBusyKey(null)
     clearTimeout(toastTimer.current)
-    setToast(rpcError ? `Could not send it: ${rpcError.message}` : `${chore.name} sent to a parent to approve, ${child.name}! 🎉`)
+    setToast(rpcError ? `Could not send it: ${rpcError.message}` : `Nice work, ${child.name}! ${chore.name} was sent to a parent. 🎉`)
     toastTimer.current = setTimeout(() => setToast(''), 5000)
-    refocus.current = { col, row }
     await load()
   }
 
-  // Arrow keys move between the Done buttons: up/down within a child, left/right between children
+  // Arrow keys step through the Done buttons, the same order as Tab
   const onKeyDown = (e) => {
-    const el = document.activeElement
-    if (!el?.dataset || el.dataset.col === undefined) return
-    const col = Number(el.dataset.col)
-    const row = Number(el.dataset.row)
-    const at = (c, r) => document.querySelector(`[data-col="${c}"][data-row="${r}"]`)
+    const buttons = [...document.querySelectorAll('[data-nav]')]
+    const at = buttons.indexOf(document.activeElement)
+    if (at < 0) return
     let next = null
-    if (e.key === 'ArrowDown') next = at(col, row + 1)
-    else if (e.key === 'ArrowUp') next = at(col, row - 1)
-    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      const dir = e.key === 'ArrowRight' ? 1 : -1
-      for (let c = col + dir; c >= 0 && c < 8 && !next; c += dir) {
-        next = at(c, row) || [...document.querySelectorAll(`[data-col="${c}"]`)].pop() || null
-      }
-    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = buttons[(at + 1) % buttons.length]
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = buttons[(at - 1 + buttons.length) % buttons.length]
     if (next) {
       e.preventDefault()
       next.focus()
@@ -255,41 +311,40 @@ export default function KioskPage() {
     return <KioskLogin onDone={() => setSession('in')} />
   }
 
+  // Alphabetical, so Elliott is on top and Emerson underneath
+  const children = [...(board?.children || [])].sort((a, b) => a.name.localeCompare(b.name))
+
   return (
-    <div className="min-h-screen bg-forest-800 text-white p-8 cursor-default" onKeyDown={onKeyDown}>
-      <header className="flex items-center justify-between mb-6">
-        <h1 className="text-5xl font-bold">🏠 Today&apos;s Chores</h1>
-        <Clock />
-      </header>
+    <Stage onKeyDown={onKeyDown}>
+      <Backdrop />
+
+      <div className="absolute left-0 top-0 bottom-0 p-3 flex flex-col gap-3" style={{ width: LEFT_W }}>
+        {!board ? (
+          <p className="text-2xl font-semibold m-auto">Loading the chore list...</p>
+        ) : (
+          children.map(child => (
+            <ChildPanel key={child.id} child={child} items={boardFor(board, child)} busyKey={busyKey} onDone={markDone} />
+          ))
+        )}
+      </div>
+
+      <Clock />
+      <CalendarPanel />
 
       {error && (
-        <div className="mb-4 bg-red-100 text-red-700 rounded-2xl px-5 py-3 text-xl">
-          Can&apos;t reach the chore list right now ({error}). Trying again soon.
+        <div className="absolute rounded-2xl bg-red-100 text-red-700 px-5 py-3 text-xl font-semibold" style={{ left: LEFT_W + 24, right: 24, top: 100 }}>
+          Can&apos;t reach the chore list right now. Trying again soon.
         </div>
       )}
       {toast && (
-        <div role="status" className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 bg-sun-500 text-forest-900 text-2xl font-semibold rounded-full px-8 py-4 shadow-2xl">
+        <div
+          role="status"
+          className="absolute rounded-full bg-sun-500 text-forest-900 text-2xl font-bold text-center px-6 py-3 shadow-2xl"
+          style={{ left: LEFT_W + 48, right: 48, bottom: 40 }}
+        >
           {toast}
         </div>
       )}
-
-      {!board ? (
-        <p className="text-2xl text-sage-300">Loading the chore list...</p>
-      ) : (
-        <div className="grid gap-6 items-start" style={{ gridTemplateColumns: `repeat(${Math.max(board.children.length, 1) + 1}, minmax(0, 1fr))` }}>
-          {board.children.map((child, i) => (
-            <ChildColumn
-              key={child.id}
-              child={child}
-              items={boardFor(board, child)}
-              colIndex={i}
-              busyKey={busyKey}
-              onDone={markDone}
-            />
-          ))}
-          <CalendarPanel />
-        </div>
-      )}
-    </div>
+    </Stage>
   )
 }

@@ -3,6 +3,9 @@
 // (which always has the final say), see supabase/rls-policies.sql.
 import { CHORE_TIMES } from './choreKinds.js'
 
+// Short labels: the board has little room
+const TIME_LABEL = { morning: 'Morning only', evening: 'Evening only' }
+
 const has = (list, childId, choreId) => list.some(x => x.child_id === childId && x.chore_id === choreId)
 const hasOther = (list, childId, choreId) => list.some(x => x.child_id !== childId && x.chore_id === choreId)
 const hasAny = (list, choreId) => list.some(x => x.chore_id === choreId)
@@ -43,7 +46,7 @@ export function boardFor(board, child) {
     else if (chore.available_days === 'weekends' && !weekend) label = 'Weekends only'
     else {
       const t = CHORE_TIMES[chore.available_time]
-      if (t?.from && (board.hour < t.from || board.hour >= t.to)) label = t.short
+      if (t?.from && (board.hour < t.from || board.hour >= t.to)) label = TIME_LABEL[chore.available_time]
     }
     out.push(label ? { chore, state: 'later', label } : { chore, state: 'ready' })
   }
