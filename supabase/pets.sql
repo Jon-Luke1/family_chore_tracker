@@ -550,11 +550,11 @@
     -- ============================================
     -- Reading state
     -- ============================================
-    -- A pet sells for 30% of its adoption price at level 1, plus 2% for every level after that
-    -- (level 30 = 88%). So selling always loses a little, and a well-loved pet is worth more.
+    -- A pet sells for 30% of its adoption price at level 1, plus 5% for every level after that:
+    -- break-even at level 15 (100%), and 175% at level 30. A well-loved pet is worth more than it cost.
     create or replace function public._pet_sell_value(p_species_id text, p_level int)
     returns int as $$
-      select greatest(1, round(cost * (0.30 + 0.02 * (greatest(p_level, 1) - 1)))::int)
+      select greatest(1, round(cost * (0.25 + 0.05 * greatest(p_level, 1)))::int)
       from pet_species where id = p_species_id;
     $$ language sql stable;
 
