@@ -585,6 +585,15 @@ export default function KioskPage() {
   // Alphabetical, so Elliott is on top and Emerson underneath
   const children = [...(board?.children || [])].sort((a, b) => a.name.localeCompare(b.name))
 
+  useEffect(() => {
+    document.body.classList.add('kiosk')
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = 'https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&display=swap'
+    document.head.appendChild(link)
+    return () => { document.body.classList.remove('kiosk'); link.remove() }
+  }, [])
+
   return (
     <Stage onKeyDown={onKeyDown}>
       <Backdrop />

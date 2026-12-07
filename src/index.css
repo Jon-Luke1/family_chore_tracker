@@ -2,8 +2,8 @@
 
 /* Palette: sage / forest / tan / sun (inspired by the Hotelo colour palette) */
 @theme {
-  --font-sans: 'DM Sans', 'Noto Color Emoji', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-serif: 'Playfair Display', 'Noto Color Emoji', Georgia, 'Times New Roman', serif;
+  --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
 
   --color-cream: #e9ede8;
 
@@ -187,3 +187,10 @@ main {
 .kiosk-scroll { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.45) transparent; }
 .kiosk-scroll::-webkit-scrollbar { width: 8px; }
 .kiosk-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.45); border-radius: 4px; }
+
+/* The Pi's Chromium has no emoji font, so only the kitchen display loads Noto Color Emoji.
+   Phones have their own, and this web font can show up blank on iOS. */
+body.kiosk {
+  --font-sans: 'DM Sans', 'Noto Color Emoji', sans-serif;
+  --font-serif: 'Playfair Display', 'Noto Color Emoji', serif;
+}
