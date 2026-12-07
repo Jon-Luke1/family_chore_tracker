@@ -550,6 +550,16 @@
     -- ============================================
     -- Reading state
     -- ============================================
+    -- A pet sells for 30% of its adoption price at level 1, plus 2% for every level after that
+    -- (level 30 = 88%). So selling always loses a little, and a well-loved pet is worth more.
+    create or replace function public._pet_sell_value(p_species_id text, p_level int)
+    returns int as $$
+      select greatest(1, round(cost * (0.30 + 0.02 * (greatest(p_level, 1) - 1)))::int)
+      from pet_species where id = p_species_id;
+    $$ language sql stable;
+
+    revoke execute on function public._pet_sell_value(text, int) from public, anon, authenticated;
+
     create or replace function public._pet_json(p pets)
     returns jsonb as $$
       select jsonb_build_object(
@@ -573,7 +583,8 @@
         'critical_since', p.critical_since,
         'dies_at', p.critical_since + interval '2 days',
         'died_at', p.died_at,
-        'revive_cost', (select cost from pet_species where id = p.species_id)
+        'revive_cost', (select cost from pet_species where id = p.species_id),
+        'sell_value', public._pet_sell_value(p.species_id, p.level)
       );
     $$ language sql stable;
 
@@ -1007,6 +1018,34 @@
 
     revoke execute on function public.revive_pet(uuid) from public, anon;
     grant execute on function public.revive_pet(uuid) to authenticated;
+    -- ============================================
+    -- Selling
+    -- ============================================
+    -- Sells a living pet and pays out its value. Care items in the bag are kept.
+    create or replace function public.sell_pet(p_pet_id uuid)
+    returns int as $$
+    declare
+      v_owner uuid := public._pet_owner();
+      v_pet pets%rowtype;
+      v_value int;
+    begin
+      v_pet := public._pet_tick(p_pet_id, v_owner);
+      if v_pet.died_at is not null then
+        raise exception '% has passed away and cannot be sold', v_pet.name;
+      end if;
+      v_value := public._pet_sell_value(v_pet.species_id, v_pet.level);
+
+      delete from pets where id = p_pet_id and owner_id = v_owner;
+      perform public._wallet_add(v_owner, v_value);
+      -- Selling is not earning: take it back out of the lifetime total
+      update pet_wallets set lifetime_earned = lifetime_earned - v_value where owner_id = v_owner;
+      return v_value;
+    end;
+    $$ language plpgsql security definer set search_path = public;
+
+    revoke execute on function public.sell_pet(uuid) from public, anon;
+    grant execute on function public.sell_pet(uuid) to authenticated;
+
     -- ============================================
     -- Parents award Pet Tokens directly
     -- ============================================

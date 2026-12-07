@@ -41,6 +41,32 @@ function SickBanner({ pet, now }) {
   )
 }
 
+// Lets a child sell a living pet for tokens (asks first)
+function SellBox({ pet, busy, onSell }) {
+  const [sure, setSure] = useState(false)
+  const value = pet.sell_value
+  if (value == null) return null
+  return (
+    <div className="bg-white rounded-2xl border p-4 text-center space-y-2">
+      {!sure ? (
+        <button onClick={() => setSure(true)} disabled={busy} className="text-sm text-gray-500 underline disabled:opacity-40">
+          Sell {pet.name} for 🐾 {value}
+        </button>
+      ) : (
+        <>
+          <p className="text-sm text-gray-700">
+            Sell {pet.name} (level {pet.level}) for <span className="font-bold">🐾 {value}</span>? You can&apos;t undo this.
+          </p>
+          <div className="flex justify-center gap-2">
+            <button onClick={onSell} disabled={busy} className="px-4 py-2 bg-red-500 text-white rounded-full text-sm font-semibold disabled:opacity-40">Yes, sell</button>
+            <button onClick={() => setSure(false)} className="px-4 py-2 bg-gray-100 text-gray-600 rounded-full text-sm">Keep</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 // Shown for a pet that has died
 function ReviveBox({ pet, tokens, busy, onRevive }) {
   const cost = pet.revive_cost
@@ -612,6 +638,11 @@ export default function PetPage({ onTokensChange, banner, testMode = false, view
   const wear = (item) => run(() => petApi.equip(pet.id, item.id), { emoji: '✨', sound: 'sparkle' })
   const takeOff = (slot) => run(() => petApi.unequip(pet.id, slot), { sound: 'take' })
   const revive = () => run(() => petApi.revive(pet.id), { ok: `${pet.name} is back! Take good care of them. 💖`, emoji: '✨', sound: 'adopt' })
+  const sell = async () => {
+    const name = pet.name
+    const done = await run(() => petApi.sell(pet.id), { ok: `${name} found a new home. You got 🐾 ${pet.sell_value}`, sound: 'buy' })
+    if (done) setSelectedId(null)
+  }
   const cuddle = () => run(() => petApi.cuddle(pet.id), { ok: `${pet.name} loves cuddles!`, emoji: '🥰', sound: 'purr', activity: 'cuddling' })
 
   const saveName = async () => {
@@ -871,6 +902,8 @@ export default function PetPage({ onTokensChange, banner, testMode = false, view
                 </div>
                 <CheckinNote status={status} />
               </div>
+
+              {!dead && !readOnly && <SellBox key={pet.id} pet={pet} busy={busy} onSell={sell} />}
 
               {testMode && <TestControls key={pet.id} pet={pet} onChanged={loadStatus} />}
             </div>

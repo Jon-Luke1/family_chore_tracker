@@ -97,6 +97,7 @@ export const petApi = {
   use: (petId, itemId) => call('use_pet_item', { p_pet_id: petId, p_item_id: itemId }),
   cuddle: (petId) => call('pet_cuddle', { p_pet_id: petId }),
   equip: (petId, itemId) => call('equip_pet_item', { p_pet_id: petId, p_item_id: itemId }),
+  sell: (petId) => call('sell_pet', { p_pet_id: petId }),
   revive: (petId) => call('revive_pet', { p_pet_id: petId }),
   unequip: (petId, slot) => call('unequip_pet_slot', { p_pet_id: petId, p_slot: slot }),
 }

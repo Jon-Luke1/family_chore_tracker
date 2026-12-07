@@ -7,7 +7,7 @@
 --   * read the chore board (kiosk_board), and
 --   * send a chore in for a child (kiosk_submit_chore). That goes to the parents' Approvals
 --     tab exactly like a chore a child sends from a phone: no tokens until a parent approves.
--- It cannot see balances, rewards or pets, and cannot approve or edit anything.
+-- It can see each child's pets (name, mood, level) but not balances or rewards, and cannot approve or edit anything.
 --
 -- To create the account (see docs/raspberry-pi-kiosk.md):
 --   1. Supabase dashboard -> Authentication -> Users -> Add user (email + password, auto confirm).
