@@ -51,3 +51,25 @@ export async function fetchWeather() {
     text,
   }
 }
+
+// Resolves to an array of 7 days: { date: 'YYYY-MM-DD', icon, text, high, low, rain } (degrees F, rain chance %)
+export async function fetchForecast() {
+  const url = 'https://api.open-meteo.com/v1/forecast?' + new URLSearchParams({
+    latitude: PLACE.lat,
+    longitude: PLACE.lon,
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+    temperature_unit: 'fahrenheit',
+    timezone: PLACE.timezone,
+    forecast_days: '7',
+  })
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`Weather service said ${res.status}`)
+  const d = await res.json()
+  return d.daily.time.map((date, i) => ({
+    date,
+    ...describeWeather(d.daily.weather_code[i]),
+    high: Math.round(d.daily.temperature_2m_max[i]),
+    low: Math.round(d.daily.temperature_2m_min[i]),
+    rain: d.daily.precipitation_probability_max[i],
+  }))
+}

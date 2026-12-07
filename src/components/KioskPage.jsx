@@ -6,7 +6,7 @@ import Avatar from './Avatar'
 import PetSprite from './PetSprite'
 import { petMood } from '../lib/petArt'
 import { buildDays } from '../lib/calendar'
-import { fetchWeather, RADAR_URL, RADAR_NAME, PLACE } from '../lib/weather'
+import { fetchWeather, fetchForecast, RADAR_URL, RADAR_NAME, PLACE } from '../lib/weather'
 
 // The kitchen TV (about 20 inches, 1280x720, read from a couple of feet away). The whole screen is
 // a fixed 1280x720 stage that is scaled to fit whatever the TV reports, so nothing ever scrolls:
@@ -181,22 +181,45 @@ function WeatherWidget({ weather, failed, onOpen }) {
   )
 }
 
-// The radar loop, on top of the calendar area until it's closed
+// The radar loop, on top of the calendar area until it's closed.
+// Up or down switches between the radar and the 7 day forecast.
 function RadarOverlay({ onClose }) {
   const closeRef = useRef(null)
   const [stamp] = useState(() => Math.floor(Date.now() / (5 * 60 * 1000))) // a fresh picture every 5 minutes
+  const [view, setView] = useState('radar') // 'radar' | 'forecast'
+  const [forecast, setForecast] = useState(null)
+  const [forecastFailed, setForecastFailed] = useState(false)
   useEffect(() => {
     closeRef.current?.focus()
     const t = setTimeout(onClose, RADAR_OPEN_MS)
     return () => clearTimeout(t)
   }, [onClose])
+  useEffect(() => {
+    let alive = true
+    fetchForecast()
+      .then(f => { if (alive) setForecast(f) })
+      .catch(() => { if (alive) setForecastFailed(true) })
+    return () => { alive = false }
+  }, [])
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+      e.preventDefault()
+      setView(v => (v === 'radar' ? 'forecast' : 'radar'))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   return (
     <section
       className="absolute rounded-3xl overflow-hidden flex flex-col z-20"
       style={{ left: LEFT_W + 24, right: 24, top: 140, bottom: 24, background: '#0b0f10' }}
     >
       <header className="flex items-center justify-between px-6 pt-3 pb-2">
-        <h2 className="text-3xl font-bold">📡 Radar · {RADAR_NAME}</h2>
+        <h2 className="text-3xl font-bold">
+          {view === 'radar' ? `📡 Radar · ${RADAR_NAME}` : `📅 7 day forecast · ${PLACE.name}`}
+          <span className="ml-4 text-xl font-normal text-white/60">↑↓ {view === 'radar' ? 'forecast' : 'radar'}</span>
+        </h2>
         <button
           ref={closeRef}
           onClick={onClose}
@@ -206,9 +229,35 @@ function RadarOverlay({ onClose }) {
         </button>
       </header>
       <div className="flex-1 min-h-0 flex items-center justify-center pb-3">
-        <img src={`${RADAR_URL}?t=${stamp}`} alt="Weather radar loop" className="max-h-full max-w-full object-contain" />
+        {view === 'radar' ? (
+          <img src={`${RADAR_URL}?t=${stamp}`} alt="Weather radar loop" className="max-h-full max-w-full object-contain" />
+        ) : forecast ? (
+          <ForecastList days={forecast} />
+        ) : (
+          <p className="text-2xl font-semibold">{forecastFailed ? '🌡️ Forecast unavailable' : 'Loading forecast...'}</p>
+        )}
       </div>
     </section>
+  )
+}
+
+// Seven rows: day, icon, words, rain chance, high and low
+function ForecastList({ days }) {
+  return (
+    <ul className="w-full h-full flex flex-col px-6 gap-2">
+      {days.map((d, i) => {
+        const name = i === 0 ? 'Today' : new Date(`${d.date}T12:00:00`).toLocaleDateString([], { weekday: 'long' })
+        return (
+          <li key={d.date} className="flex-1 min-h-0 flex items-center gap-5 rounded-2xl bg-white/10 px-5">
+            <span className="w-44 text-3xl font-bold">{name}</span>
+            <span className="text-5xl leading-none">{d.icon}</span>
+            <span className="flex-1 text-2xl font-semibold">{d.text}</span>
+            <span className="w-28 text-2xl text-sky-300">{d.rain >= 20 ? `☔ ${d.rain}%` : ''}</span>
+            <span className="w-40 text-right text-3xl font-bold tabular-nums">{d.high}° <span className="text-white/60 font-semibold">{d.low}°</span></span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -558,6 +607,7 @@ export default function KioskPage() {
     await load()
   }
 
+  // (With the radar open, up and down switch it to the 7 day forecast; see RadarOverlay.)
   // Left and right (like Tab) move between the windows: each child, the weather, the calendar.
   // Inside a window, up and down pick a chore or change the calendar week (handled by that window).
   const onKeyDown = (e) => {
