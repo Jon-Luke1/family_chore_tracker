@@ -62,8 +62,9 @@ address on the `URL=` line to your site's address plus `?kiosk`):
 mkdir -p ~/bin
 F=~/bin/kiosk.sh
 echo '#!/bin/bash' > $F
-echo 'until ping -c1 -W2 1.1.1.1 >/dev/null 2>&1; do sleep 2; done' >> $F
 echo 'URL="https://YOUR-SITE/family_chore_tracker/?kiosk"' >> $F
+echo '# Wait until the page can really be fetched (Wi-Fi, DNS and the clock all ready)' >> $F
+echo 'until curl -fsS -m 8 -o /dev/null "$URL" >/dev/null 2>&1; do sleep 3; done' >> $F
 echo 'OPTS="--kiosk --noerrdialogs --disable-infobars --no-first-run"' >> $F
 echo 'OPTS="$OPTS --disable-session-crashed-bubble --password-store=basic"' >> $F
 echo 'OPTS="$OPTS --overscroll-history-navigation=0 --check-for-update-interval=31536000"' >> $F

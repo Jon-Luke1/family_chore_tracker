@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Component } from 'react'
 import { supabase } from './lib/supabase'
 import LandingPage from './components/LandingPage'
 import ParentLogin from './components/ParentLogin'
@@ -21,8 +21,26 @@ const VIEWS = {
 // The kitchen TV opens the site with ?kiosk on the end of the address
 const IS_KIOSK = new URLSearchParams(window.location.search).has('kiosk')
 
+// If the kitchen page ever crashes, say so and reload in 30 seconds instead of staying blank
+class KioskGuard extends Component {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error) {
+    console.error(error)
+    setTimeout(() => window.location.reload(), 30000)
+  }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className="min-h-screen bg-forest-800 flex items-center justify-center text-white text-3xl text-center p-8">
+        Something went wrong. Reloading in a moment...
+      </div>
+    )
+  }
+}
+
 function App() {
-  if (IS_KIOSK) return <KioskPage />
+  if (IS_KIOSK) return <KioskGuard><KioskPage /></KioskGuard>
   return <MainApp />
 }
 
