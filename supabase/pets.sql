@@ -780,10 +780,10 @@
     -- ============================================
     -- Shopping
     -- ============================================
-    create or replace function public.buy_pet_item(p_item_id text)
+    -- (_pet_buy_item does the work for a given owner; the kitchen display uses it too, see kiosk.sql)
+    create or replace function public._pet_buy_item(v_owner uuid, p_item_id text)
     returns void as $$
     declare
-      v_owner uuid := public._pet_owner();
       v_item pet_items%rowtype;
       v_tokens int;
       v_qty int;
@@ -820,6 +820,15 @@
 
       insert into pet_inventory (owner_id, item_id, qty) values (v_owner, v_item.id, 1)
       on conflict (owner_id, item_id) do update set qty = pet_inventory.qty + 1;
+    end;
+    $$ language plpgsql security definer set search_path = public;
+
+    revoke execute on function public._pet_buy_item(uuid, text) from public, anon, authenticated;
+
+    create or replace function public.buy_pet_item(p_item_id text)
+    returns void as $$
+    begin
+      perform public._pet_buy_item(public._pet_owner(), p_item_id);
     end;
     $$ language plpgsql security definer set search_path = public;
 

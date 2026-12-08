@@ -7,9 +7,10 @@
 --   * read the chore board (kiosk_board), and
 --   * send a chore in for a child (kiosk_submit_chore). That goes to the parents' Approvals
 --     tab exactly like a chore a child sends from a phone: no tokens until a parent approves.
---   * look after a child's pets with what is already in that child's bag (kiosk_pet_use_item,
---     kiosk_pet_cuddle). It cannot buy, adopt, sell, revive or dress up pets.
--- It can see each child's pets and care items, but not balances or rewards, and cannot approve or edit anything.
+--   * look after a child's pets (kiosk_pet_use_item, kiosk_pet_cuddle) and buy care items for them
+--     with that child's Pet Tokens (kiosk_pet_buy_item). It cannot adopt, sell, revive or dress up pets.
+-- It can see each child's pets, care items and Pet Token balance, but not regular token balances or
+-- rewards, and cannot approve or edit anything.
 -- Run pets.sql before this file.
 --
 -- To create the account (see docs/raspberry-pi-kiosk.md):
@@ -88,7 +89,21 @@ begin
       join profiles c on c.id = i.owner_id and c.role = 'child'
       where i.qty > 0 and it.category in ('food', 'treat', 'toy', 'groom', 'bed')), '[]'::jsonb),
     -- Pet tier by species, so the board only offers food and treats that suit the pet
-    'species_tiers', coalesce((select jsonb_object_agg(id, tier) from pet_species), '{}'::jsonb)
+    'species_tiers', coalesce((select jsonb_object_agg(id, tier) from pet_species), '{}'::jsonb),
+    -- Each child's Pet Tokens, for the shop
+    'pet_tokens', coalesce((
+      select jsonb_agg(jsonb_build_object('child_id', c.id, 'tokens', coalesce(w.tokens, 0)))
+      from profiles c left join pet_wallets w on w.owner_id = c.id
+      where c.role = 'child'), '[]'::jsonb),
+    -- Care items for sale right now (seasonal ones only in season). Clothes stay on the phone.
+    'shop', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', it.id, 'name', it.name, 'emoji', it.emoji, 'category', it.category, 'cost', it.cost,
+        'for_tier', it.for_tier, 'fullness', it.fullness, 'love', it.love, 'clean', it.clean, 'rest', it.rest)
+        order by it.category, it.sort, it.id)
+      from pet_items it
+      where it.is_available and it.category in ('food', 'treat', 'toy', 'groom', 'bed')
+        and (it.season is null or it.season = any (public._active_seasons()))), '[]'::jsonb)
   );
 end;
 $$ language plpgsql security definer set search_path = public;
@@ -159,3 +174,21 @@ $$ language plpgsql security definer set search_path = public;
 
 revoke execute on function public.kiosk_pet_cuddle(uuid, uuid) from public, anon;
 grant execute on function public.kiosk_pet_cuddle(uuid, uuid) to authenticated;
+
+-- Buys a care item for a child with their Pet Tokens (the same rules as on a phone)
+create or replace function public.kiosk_pet_buy_item(p_child_id uuid, p_item_id text)
+returns void as $$
+declare
+  v_category text;
+begin
+  perform public._kiosk_check_child(p_child_id);
+  select category into v_category from pet_items where id = p_item_id;
+  if v_category is null or v_category not in ('food', 'treat', 'toy', 'groom', 'bed') then
+    raise exception 'That item is not sold here';
+  end if;
+  perform public._pet_buy_item(p_child_id, p_item_id);
+end;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public.kiosk_pet_buy_item(uuid, text) from public, anon;
+grant execute on function public.kiosk_pet_buy_item(uuid, text) to authenticated;

@@ -5,7 +5,7 @@ import { CHORE_KINDS } from '../lib/choreKinds'
 import Avatar from './Avatar'
 import PetSprite from './PetSprite'
 import { petMood } from '../lib/petArt'
-import { CATEGORY, MOOD_TEXT, formatSpan } from '../lib/pets'
+import { CATEGORY, MOOD_TEXT, formatSpan, describeEffects } from '../lib/pets'
 import { buildDays } from '../lib/calendar'
 import { fetchWeather, fetchForecast, RADAR_URL, RADAR_NAME, PLACE } from '../lib/weather'
 
@@ -386,11 +386,11 @@ function KioskStat({ icon, label, value }) {
   const color = v >= 60 ? 'bg-sage-500' : v >= 30 ? 'bg-sun-500' : 'bg-red-500'
   return (
     <div>
-      <div className="flex justify-between text-xl font-semibold mb-1">
+      <div className="flex justify-between text-base font-semibold mb-0.5">
         <span>{icon} {label}</span>
         <span className="tabular-nums">{v}%</span>
       </div>
-      <div className="h-4 rounded-full bg-white/20 overflow-hidden">
+      <div className="h-3 rounded-full bg-white/20 overflow-hidden">
         <div className={`h-full rounded-full transition-all duration-500 ${color}`} style={{ width: `${v}%` }} />
       </div>
     </div>
@@ -399,8 +399,9 @@ function KioskStat({ icon, label, value }) {
 
 // Looking after one pet from the board, on top of the calendar until it's closed. Uses what is
 // already in that child's bag (no shopping here). Arrow keys pick an action, Enter uses it, Escape closes.
-function PetCareOverlay({ child, pet, items, tier, busy, onUse, onCuddle, onClose }) {
+function PetCareOverlay({ child, pet, items, tier, shop, tokens, busy, onUse, onCuddle, onBuy, onClose }) {
   const boxRef = useRef(null)
+  const [view, setView] = useState('care') // 'care' | 'shop'
   const timer = useRef(null)
   const mood = petMood(pet)
   const dead = mood === 'dead'
@@ -421,6 +422,9 @@ function PetCareOverlay({ child, pet, items, tier, busy, onUse, onCuddle, onClos
   const usable = items
     .filter(i => i.for_tier == null || i.for_tier === tier)
     .sort((a, b) => CARE_ORDER.indexOf(a.category) - CARE_ORDER.indexOf(b.category))
+  // The shop: care items for this kind of pet, with how many are already in the bag
+  const have = Object.fromEntries(items.map(i => [i.id, i.qty]))
+  const forSale = shop.filter(i => i.for_tier == null || i.for_tier === tier)
   const cuddleWait = pet.cuddle_ready_at ? new Date(pet.cuddle_ready_at).getTime() - Date.now() : 0
 
   const onKeyDown = (e) => {
@@ -434,8 +438,9 @@ function PetCareOverlay({ child, pet, items, tier, busy, onUse, onCuddle, onClos
     buttons[(here + step + buttons.length) % buttons.length]?.focus()
   }
 
-  const actionClass = 'flex items-center gap-2 rounded-2xl border-2 border-white/25 bg-white/10 px-4 py-2 text-xl font-semibold ' +
-    'focus:outline-none focus:border-sun-400 focus:bg-white/25 disabled:opacity-40'
+  const focusRing = 'focus:outline-none focus:border-sun-400 focus:bg-white/25 disabled:opacity-40'
+  const actionClass = `flex items-center gap-1.5 rounded-xl border-2 border-white/25 bg-white/10 px-2.5 py-1 text-base font-semibold ${focusRing}`
+  const chipClass = `min-h-0! flex items-center gap-1 rounded-lg border-2 border-white/20 bg-white/10 px-2 py-px text-sm font-semibold ${focusRing}`
 
   return (
     <section
@@ -446,46 +451,106 @@ function PetCareOverlay({ child, pet, items, tier, busy, onUse, onCuddle, onClos
     >
       <header className="flex items-center justify-between px-6 pt-4">
         <h2 className="text-3xl font-bold">🐾 {child.name}&apos;s {pet.name} <span className="text-xl font-semibold text-sun-300">· level {pet.level}</span></h2>
-        <button data-action onClick={onClose} className={actionClass}>Close ✕</button>
+        <div className="flex items-center gap-2">
+          <span className="mr-2 text-xl font-bold text-sun-300 tabular-nums">🐾 {tokens}</span>
+          {!dead && (
+            <button data-action onClick={() => setView(v => (v === 'care' ? 'shop' : 'care'))} className={actionClass}>
+              {view === 'care' ? '🛒 Shop' : '🎒 Care'}
+            </button>
+          )}
+          <button data-action onClick={onClose} className={actionClass}>Close ✕</button>
+        </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex gap-8 px-6 py-4">
-        <div className="w-64 shrink-0 flex flex-col items-center">
-          <PetSprite species={pet.species_id} mood={mood} collar={pet.collar} head={pet.head} face={pet.face} level={pet.level} size={220} />
-          <p className="mt-2 text-2xl font-semibold text-center">{(MOOD_TEXT[mood] || MOOD_TEXT.content)(pet.name)}</p>
+      <div className="flex-1 min-h-0 flex gap-6 px-6 pt-1 pb-3">
+        <div className="w-60 shrink-0 flex flex-col items-center">
+          <PetSprite species={pet.species_id} mood={mood} collar={pet.collar} head={pet.head} face={pet.face} level={pet.level} size={150} />
+          <p className="mt-1 text-lg font-semibold text-center leading-tight">{(MOOD_TEXT[mood] || MOOD_TEXT.content)(pet.name)}</p>
+          {!dead && (
+            <div className="w-full mt-3 flex flex-col gap-2">
+              <KioskStat icon="🍗" label="Food" value={pet.fullness} />
+              <KioskStat icon="💖" label="Love" value={pet.love} />
+              <KioskStat icon="🫧" label="Clean" value={pet.clean} />
+              <KioskStat icon="💤" label="Rest" value={pet.rest} />
+            </div>
+          )}
         </div>
 
-        <div className="flex-1 min-w-0 flex flex-col gap-4">
+        <div className="flex-1 min-w-0 flex flex-col gap-2">
           {dead ? (
             <p className="text-2xl">{pet.name} can be brought back from the pet page on a phone or tablet.</p>
           ) : (
             <>
               {pet.critical_since && (
-                <p className="rounded-2xl bg-red-500/80 px-4 py-2 text-xl font-semibold">
+                <p className="rounded-xl bg-red-500/80 px-3 py-1.5 text-base font-semibold">
                   ⚠️ Very sick! Fill the empty bars within {formatSpan(new Date(pet.dies_at).getTime() - Date.now())}.
                 </p>
               )}
-              <div className="grid grid-cols-2 gap-x-6 gap-y-3">
-                <KioskStat icon="🍗" label="Food" value={pet.fullness} />
-                <KioskStat icon="💖" label="Love" value={pet.love} />
-                <KioskStat icon="🫧" label="Clean" value={pet.clean} />
-                <KioskStat icon="💤" label="Rest" value={pet.rest} />
+              {view === 'shop' ? (
+              <div className="flex-1 min-h-0 overflow-y-auto kiosk-scroll flex flex-col gap-1 pt-1">
+                {CARE_ORDER.map(cat => {
+                  const group = forSale.filter(i => i.category === cat)
+                  if (group.length === 0) return null
+                  return (
+                    <div key={cat} className="flex items-start gap-2">
+                      <span className="w-24 shrink-0 pt-0.5 text-sm font-semibold text-white/70 whitespace-nowrap">{CATEGORY[cat].icon} {CATEGORY[cat].label}</span>
+                      <div className="flex-1 min-w-0 flex flex-wrap gap-1">
+                        {group.map(item => {
+                          const owned = have[item.id] || 0
+                          const done = !CATEGORY[cat].consumable && owned > 0
+                          const dim = done || item.cost > tokens
+                          return (
+                            <button
+                              key={item.id} data-action
+                              onClick={() => { poke(); onBuy(item) }}
+                              disabled={busy}
+                              title={describeEffects(item)}
+                              className={`${chipClass} ${dim ? 'opacity-50' : ''}`}
+                            >
+                              <span>{item.emoji}</span>
+                              <span>{item.name}</span>
+                              {done
+                                ? <span className="text-xs text-white/70">✓ have it</span>
+                                : <span className="text-xs text-sun-300">🐾{item.cost}{owned > 0 ? ` · have ${owned}` : ''}</span>}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
-              <div className="flex-1 min-h-0 overflow-y-auto kiosk-scroll flex flex-wrap content-start gap-2 pt-1">
-                <button data-action onClick={() => { poke(); onCuddle() }} disabled={busy} className={actionClass}>
-                  🥰 Cuddle{cuddleWait > 0 && <span className="text-base text-white/60">({Math.ceil(cuddleWait / 60000)} min)</span>}
-                </button>
-                {usable.map(item => (
-                  <button key={item.id} data-action onClick={() => { poke(); onUse(item) }} disabled={busy} className={actionClass}>
-                    <span>{item.emoji}</span>
-                    <span>{CATEGORY[item.category]?.verb}: {item.name}</span>
-                    {CATEGORY[item.category]?.consumable && <span className="text-base text-sun-300">×{item.qty}</span>}
+              ) : (
+              <div className="flex-1 min-h-0 overflow-y-auto kiosk-scroll flex flex-col gap-1 pt-1">
+                <div className="flex items-center gap-2">
+                  <span className="w-20 shrink-0 text-sm font-semibold text-white/70">💖 Love</span>
+                  <button data-action onClick={() => { poke(); onCuddle() }} disabled={busy} className={chipClass}>
+                    🥰 Cuddle{cuddleWait > 0 && <span className="text-xs text-white/60">({Math.ceil(cuddleWait / 60000)} min)</span>}
                   </button>
-                ))}
+                </div>
+                {CARE_ORDER.map(cat => {
+                  const group = usable.filter(i => i.category === cat)
+                  if (group.length === 0) return null
+                  return (
+                    <div key={cat} className="flex items-start gap-2">
+                      <span className="w-20 shrink-0 pt-0.5 text-sm font-semibold text-white/70">{CATEGORY[cat].icon} {CATEGORY[cat].verb}</span>
+                      <div className="flex-1 min-w-0 flex flex-wrap gap-1">
+                        {group.map(item => (
+                          <button key={item.id} data-action onClick={() => { poke(); onUse(item) }} disabled={busy} className={chipClass}>
+                            <span>{item.emoji}</span>
+                            <span>{item.name}</span>
+                            {CATEGORY[cat].consumable && <span className="text-xs text-sun-300">×{item.qty}</span>}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })}
                 {usable.length === 0 && (
-                  <p className="text-lg text-white/70 self-center">The bag is empty. Buy food and toys in the pet shop on a phone.</p>
+                  <p className="text-base text-white/70">The bag is empty. Buy food and toys in the pet shop on a phone.</p>
                 )}
               </div>
+              )}
             </>
           )}
           <p className="text-base text-white/60">◀ ▶ choose · Enter use · Esc close</p>
@@ -746,6 +811,14 @@ export default function KioskPage() {
     setPetBusy(false)
   }
 
+  const buyFor = async (child, item) => {
+    setPetBusy(true)
+    const { error: rpcError } = await supabase.rpc('kiosk_pet_buy_item', { p_child_id: child.id, p_item_id: item.id })
+    showToast(rpcError ? rpcError.message : `Bought ${item.name}! 🛍️`)
+    await load()
+    setPetBusy(false)
+  }
+
   // Start with the first window selected so the keyboard works straight away
   const firstFocus = useRef(false)
   useEffect(() => {
@@ -836,6 +909,9 @@ export default function KioskPage() {
             child={child} pet={pet} busy={petBusy}
             items={(board.care_items || []).filter(i => i.child_id === child.id)}
             tier={board.species_tiers?.[pet.species_id] ?? 1}
+            shop={board.shop || []}
+            tokens={(board.pet_tokens || []).find(t => t.child_id === child.id)?.tokens ?? 0}
+            onBuy={(item) => buyFor(child, item)}
             onUse={(item) => careFor(child, pet, item)}
             onCuddle={() => careFor(child, pet, null)}
             onClose={closePet}
