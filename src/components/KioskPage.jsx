@@ -439,15 +439,15 @@ function PetCareOverlay({ child, pet, items, tier, shop, tokens, busy, onUse, on
   }
 
   const focusRing = 'focus:outline-none focus:border-sun-400 focus:bg-white/25 disabled:opacity-40'
-  const actionClass = `flex items-center gap-1.5 rounded-xl border-2 border-white/25 bg-white/10 px-2.5 py-1 text-base font-semibold ${focusRing}`
-  const chipClass = `min-h-0! flex items-center gap-1 rounded-lg border-2 border-white/20 bg-white/10 px-2 py-px text-sm font-semibold ${focusRing}`
+  const actionClass = `flex items-center gap-1.5 rounded-xl border-2 border-white/25 bg-black/30 px-2.5 py-1 text-base font-semibold [text-shadow:none] ${focusRing}`
+  const chipClass = `min-h-0! flex items-center gap-1 rounded-lg border-2 border-white/25 bg-black/30 px-2 py-px text-sm font-semibold [text-shadow:none] ${focusRing}`
 
   return (
     <section
       ref={boxRef}
       onKeyDown={onKeyDown}
       className="absolute rounded-3xl overflow-hidden flex flex-col z-20 text-white"
-      style={{ left: LEFT_W + 24, right: 24, top: 140, bottom: 24, background: '#0b0f10' }}
+      style={{ left: LEFT_W + 24, right: 24, top: 140, bottom: 24, background: 'rgba(0,0,0,0.55)', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}
     >
       <header className="flex items-center justify-between px-6 pt-4">
         <h2 className="text-3xl font-bold">🐾 {child.name}&apos;s {pet.name} <span className="text-xl font-semibold text-sun-300">· level {pet.level}</span></h2>
@@ -898,7 +898,10 @@ export default function KioskPage() {
 
       <Clock />
       <WeatherWidget weather={weather} failed={weatherFailed} onOpen={() => { setPetOpen(null); setRadarOpen(true) }} />
-      <CalendarPanel calendar={calendar} failed={calendarFailed} offset={calOffset} onMove={moveCalendar} onReset={resetCalendar} />
+      {/* Hidden (not removed) while a pet window is open, so the wallpaper shows behind it */}
+      <div style={{ visibility: petOpen ? 'hidden' : 'visible' }}>
+        <CalendarPanel calendar={calendar} failed={calendarFailed} offset={calOffset} onMove={moveCalendar} onReset={resetCalendar} />
+      </div>
       {radarOpen && <RadarOverlay onClose={closeRadar} />}
       {petOpen && (() => {
         const child = children.find(c => c.id === petOpen.childId)
