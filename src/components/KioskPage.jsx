@@ -5,6 +5,7 @@ import { CHORE_KINDS } from '../lib/choreKinds'
 import Avatar from './Avatar'
 import PetSprite from './PetSprite'
 import { petMood } from '../lib/petArt'
+import { CATEGORY, MOOD_TEXT, formatSpan } from '../lib/pets'
 import { buildDays } from '../lib/calendar'
 import { fetchWeather, fetchForecast, RADAR_URL, RADAR_NAME, PLACE } from '../lib/weather'
 
@@ -22,6 +23,8 @@ const RELOAD_MS = 6 * 60 * 60 * 1000 // reload now and then so the TV picks up n
 const PHOTO_MS = 10 * 60 * 1000 // new landscape every 10 minutes
 const WEATHER_MS = 15 * 60 * 1000
 const RADAR_OPEN_MS = 3 * 60 * 1000 // the radar closes itself after a few minutes
+const PET_OPEN_MS = 2 * 60 * 1000 // the pet window closes itself after 2 minutes without a key press
+const CARE_ORDER = ['food', 'treat', 'toy', 'groom', 'bed']
 const CALENDAR_MS = 15 * 60 * 1000
 const CAL_RESET_MS = 60 * 1000 // the calendar goes back to this week after a minute without a key press
 const MAX_EVENTS = 5 // events shown in one day box
@@ -377,6 +380,121 @@ function PetBadge({ pet, size = 30 }) {
   )
 }
 
+// One of the four needs, as a wide bar
+function KioskStat({ icon, label, value }) {
+  const v = Math.round(value)
+  const color = v >= 60 ? 'bg-sage-500' : v >= 30 ? 'bg-sun-500' : 'bg-red-500'
+  return (
+    <div>
+      <div className="flex justify-between text-xl font-semibold mb-1">
+        <span>{icon} {label}</span>
+        <span className="tabular-nums">{v}%</span>
+      </div>
+      <div className="h-4 rounded-full bg-white/20 overflow-hidden">
+        <div className={`h-full rounded-full transition-all duration-500 ${color}`} style={{ width: `${v}%` }} />
+      </div>
+    </div>
+  )
+}
+
+// Looking after one pet from the board, on top of the calendar until it's closed. Uses what is
+// already in that child's bag (no shopping here). Arrow keys pick an action, Enter uses it, Escape closes.
+function PetCareOverlay({ child, pet, items, tier, busy, onUse, onCuddle, onClose }) {
+  const boxRef = useRef(null)
+  const timer = useRef(null)
+  const mood = petMood(pet)
+  const dead = mood === 'dead'
+
+  // Close by itself after a while without a key press
+  const poke = useCallback(() => {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(onClose, PET_OPEN_MS)
+  }, [onClose])
+  useEffect(() => { poke(); return () => clearTimeout(timer.current) }, [poke])
+
+  // Keep the keyboard inside this window (also after a used-up item's button disappears)
+  useEffect(() => {
+    if (!boxRef.current?.contains(document.activeElement)) boxRef.current?.querySelector('[data-action]')?.focus()
+  })
+
+  // Only food and treats made for this kind of pet; one button per item, in shop order
+  const usable = items
+    .filter(i => i.for_tier == null || i.for_tier === tier)
+    .sort((a, b) => CARE_ORDER.indexOf(a.category) - CARE_ORDER.indexOf(b.category))
+  const cuddleWait = pet.cuddle_ready_at ? new Date(pet.cuddle_ready_at).getTime() - Date.now() : 0
+
+  const onKeyDown = (e) => {
+    poke()
+    if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
+    const step = e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const buttons = [...boxRef.current.querySelectorAll('[data-action]')]
+    const here = buttons.indexOf(document.activeElement)
+    buttons[(here + step + buttons.length) % buttons.length]?.focus()
+  }
+
+  const actionClass = 'flex items-center gap-2 rounded-2xl border-2 border-white/25 bg-white/10 px-4 py-2 text-xl font-semibold ' +
+    'focus:outline-none focus:border-sun-400 focus:bg-white/25 disabled:opacity-40'
+
+  return (
+    <section
+      ref={boxRef}
+      onKeyDown={onKeyDown}
+      className="absolute rounded-3xl overflow-hidden flex flex-col z-20 text-white"
+      style={{ left: LEFT_W + 24, right: 24, top: 140, bottom: 24, background: '#0b0f10' }}
+    >
+      <header className="flex items-center justify-between px-6 pt-4">
+        <h2 className="text-3xl font-bold">🐾 {child.name}&apos;s {pet.name} <span className="text-xl font-semibold text-sun-300">· level {pet.level}</span></h2>
+        <button data-action onClick={onClose} className={actionClass}>Close ✕</button>
+      </header>
+
+      <div className="flex-1 min-h-0 flex gap-8 px-6 py-4">
+        <div className="w-64 shrink-0 flex flex-col items-center">
+          <PetSprite species={pet.species_id} mood={mood} collar={pet.collar} head={pet.head} face={pet.face} level={pet.level} size={220} />
+          <p className="mt-2 text-2xl font-semibold text-center">{(MOOD_TEXT[mood] || MOOD_TEXT.content)(pet.name)}</p>
+        </div>
+
+        <div className="flex-1 min-w-0 flex flex-col gap-4">
+          {dead ? (
+            <p className="text-2xl">{pet.name} can be brought back from the pet page on a phone or tablet.</p>
+          ) : (
+            <>
+              {pet.critical_since && (
+                <p className="rounded-2xl bg-red-500/80 px-4 py-2 text-xl font-semibold">
+                  ⚠️ Very sick! Fill the empty bars within {formatSpan(new Date(pet.dies_at).getTime() - Date.now())}.
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-x-6 gap-y-3">
+                <KioskStat icon="🍗" label="Food" value={pet.fullness} />
+                <KioskStat icon="💖" label="Love" value={pet.love} />
+                <KioskStat icon="🫧" label="Clean" value={pet.clean} />
+                <KioskStat icon="💤" label="Rest" value={pet.rest} />
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto kiosk-scroll flex flex-wrap content-start gap-2 pt-1">
+                <button data-action onClick={() => { poke(); onCuddle() }} disabled={busy} className={actionClass}>
+                  🥰 Cuddle{cuddleWait > 0 && <span className="text-base text-white/60">({Math.ceil(cuddleWait / 60000)} min)</span>}
+                </button>
+                {usable.map(item => (
+                  <button key={item.id} data-action onClick={() => { poke(); onUse(item) }} disabled={busy} className={actionClass}>
+                    <span>{item.emoji}</span>
+                    <span>{CATEGORY[item.category]?.verb}: {item.name}</span>
+                    {CATEGORY[item.category]?.consumable && <span className="text-base text-sun-300">×{item.qty}</span>}
+                  </button>
+                ))}
+                {usable.length === 0 && (
+                  <p className="text-lg text-white/70 self-center">The bag is empty. Buy food and toys in the pet shop on a phone.</p>
+                )}
+              </div>
+            </>
+          )}
+          <p className="text-base text-white/60">◀ ▶ choose · Enter use · Esc close</p>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 // Shows a "more below" hint when a list can scroll further down
 function useMoreBelow(ref, deps) {
   const [more, setMore] = useState(false)
@@ -394,12 +512,15 @@ function useMoreBelow(ref, deps) {
   return more
 }
 
-function ChildPanel({ child, items, pets, busyKey, onDone }) {
+function ChildPanel({ child, items, pets, busyKey, onDone, onOpenPet }) {
   const list = sortForBoard(items)
   const ready = list.filter(i => i.state === 'ready')
-  const [sel, setSel] = useState(0)
-  const selIdx = Math.min(sel, Math.max(0, ready.length - 1))
-  const selId = ready[selIdx]?.chore.id
+  // Up and down move through the pets (in the header) and then the chores. It starts on the first chore.
+  const stops = pets.length + ready.length
+  const [sel, setSel] = useState(null)
+  const selIdx = Math.max(0, Math.min(sel ?? (ready.length ? pets.length : 0), stops - 1))
+  const selPet = selIdx < pets.length ? pets[selIdx] : null
+  const selId = selPet ? null : ready[selIdx - pets.length]?.chore.id
   const scroller = useRef(null)
   const more = useMoreBelow(scroller, [list.length])
 
@@ -408,13 +529,13 @@ function ChildPanel({ child, items, pets, busyKey, onDone }) {
     scroller.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [selId, list.length])
 
-  // Up and down pick a chore; Enter marks it done. Left, right and Tab move between windows (see the board).
+  // Up and down pick a pet or a chore; Enter opens the pet or marks the chore done. Left, right and Tab move between windows (see the board).
   const onKeyDown = (e) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(selIdx + 1, ready.length - 1)) }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(selIdx + 1, stops - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(selIdx - 1, 0)) }
-    else if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && ready[selIdx]) {
-      e.preventDefault()
-      onDone(child, ready[selIdx].chore)
+    else if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+      if (selPet) { e.preventDefault(); onOpenPet(child, selPet) }
+      else if (selId) { e.preventDefault(); onDone(child, ready[selIdx - pets.length].chore) }
     }
   }
 
@@ -422,6 +543,7 @@ function ChildPanel({ child, items, pets, busyKey, onDone }) {
     <section
       tabIndex={0}
       data-zone="child"
+      data-child={child.id}
       onKeyDown={onKeyDown}
       className="group flex-1 min-h-0 rounded-2xl p-3 flex flex-col text-white focus:outline-none focus-within:ring-4 focus-within:ring-sun-400"
       style={{ background: 'rgba(0,0,0,0.45)', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}
@@ -430,8 +552,19 @@ function ChildPanel({ child, items, pets, busyKey, onDone }) {
         <Avatar childId={child.id} name={child.name} size={40} />
         <h2 className="text-2xl font-bold leading-none shrink-0">{child.name}</h2>
         {pets.length > 0 && (
-          <span className="flex items-center min-w-0 -space-x-1">
-            {pets.map(p => <PetBadge key={p.id} pet={p} size={pets.length <= 2 ? 30 : pets.length <= 4 ? 26 : 22} />)}
+          <span className="flex items-center min-w-0">
+            {pets.map((p, i) => (
+              <button
+                key={p.id}
+                tabIndex={-1}
+                onClick={() => { setSel(i); onOpenPet(child, p) }}
+                className={`rounded-full p-0.5 border-2 ${
+                  selPet?.id === p.id ? 'border-transparent group-focus-within:border-sun-400 group-focus-within:bg-white/25' : 'border-transparent'
+                }`}
+              >
+                <PetBadge pet={p} size={pets.length <= 2 ? 30 : pets.length <= 4 ? 26 : 22} />
+              </button>
+            ))}
           </span>
         )}
         <span className="ml-auto text-lg font-semibold text-sun-300 whitespace-nowrap">
@@ -460,7 +593,7 @@ function ChildPanel({ child, items, pets, busyKey, onDone }) {
                 {state === 'ready' ? (
                   <button
                     tabIndex={-1}
-                    onClick={() => { setSel(ready.findIndex(r => r.chore.id === chore.id)); onDone(child, chore) }}
+                    onClick={() => { setSel(pets.length + ready.findIndex(r => r.chore.id === chore.id)); onDone(child, chore) }}
                     disabled={busyKey === key}
                     className="shrink-0 h-7 px-2.5 text-sm font-bold bg-sage-600 text-white rounded-full hover:bg-sage-500 disabled:opacity-50"
                     style={{ textShadow: 'none' }}
@@ -496,6 +629,8 @@ export default function KioskPage() {
   const [weather, setWeather] = useState(null)
   const [weatherFailed, setWeatherFailed] = useState(false)
   const [radarOpen, setRadarOpen] = useState(false)
+  const [petOpen, setPetOpen] = useState(null) // { childId, petId } while a pet window is open
+  const [petBusy, setPetBusy] = useState(false)
   const [calendar, setCalendar] = useState(null)
   const [calendarFailed, setCalendarFailed] = useState(false)
   const toastTimer = useRef(null)
@@ -587,6 +722,30 @@ export default function KioskPage() {
     setTimeout(() => document.querySelector('[data-weather]')?.focus(), 0)
   }, [])
 
+  const closePet = useCallback(() => {
+    const childId = petOpen?.childId
+    setPetOpen(null)
+    // Back to that child's window
+    setTimeout(() => document.querySelector(`[data-child="${childId}"]`)?.focus(), 0)
+  }, [petOpen?.childId])
+
+  const showToast = (text) => {
+    clearTimeout(toastTimer.current)
+    setToast(text)
+    toastTimer.current = setTimeout(() => setToast(''), 5000)
+  }
+
+  const careFor = async (child, pet, item) => {
+    setPetBusy(true)
+    const { error: rpcError } = item
+      ? await supabase.rpc('kiosk_pet_use_item', { p_child_id: child.id, p_pet_id: pet.id, p_item_id: item.id })
+      : await supabase.rpc('kiosk_pet_cuddle', { p_child_id: child.id, p_pet_id: pet.id })
+    if (rpcError) showToast(rpcError.message)
+    else showToast(item ? CATEGORY[item.category].done(pet.name, item.name) : `${pet.name} loves cuddles! 🥰`)
+    await load()
+    setPetBusy(false)
+  }
+
   // Start with the first window selected so the keyboard works straight away
   const firstFocus = useRef(false)
   useEffect(() => {
@@ -615,6 +774,7 @@ export default function KioskPage() {
       if (e.key === 'Escape') closeRadar()
       return
     }
+    if (petOpen) return // the pet window handles its own keys
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
     const zones = [...document.querySelectorAll('[data-zone]')]
     if (zones.length === 0) return
@@ -653,15 +813,35 @@ export default function KioskPage() {
           <p className="text-2xl font-semibold m-auto">Loading the chore list...</p>
         ) : (
           children.map(child => (
-            <ChildPanel key={child.id} child={child} items={boardFor(board, child)} pets={(board.pets || []).filter(p => p.child_id === child.id)} busyKey={busyKey} onDone={markDone} />
+            <ChildPanel
+              key={child.id} child={child} items={boardFor(board, child)}
+              pets={(board.pets || []).filter(p => p.child_id === child.id)}
+              busyKey={busyKey} onDone={markDone}
+              onOpenPet={(c, p) => { setRadarOpen(false); setPetOpen({ childId: c.id, petId: p.id }) }}
+            />
           ))
         )}
       </div>
 
       <Clock />
-      <WeatherWidget weather={weather} failed={weatherFailed} onOpen={() => setRadarOpen(true)} />
+      <WeatherWidget weather={weather} failed={weatherFailed} onOpen={() => { setPetOpen(null); setRadarOpen(true) }} />
       <CalendarPanel calendar={calendar} failed={calendarFailed} offset={calOffset} onMove={moveCalendar} onReset={resetCalendar} />
       {radarOpen && <RadarOverlay onClose={closeRadar} />}
+      {petOpen && (() => {
+        const child = children.find(c => c.id === petOpen.childId)
+        const pet = (board?.pets || []).find(p => p.id === petOpen.petId)
+        if (!child || !pet) return null
+        return (
+          <PetCareOverlay
+            child={child} pet={pet} busy={petBusy}
+            items={(board.care_items || []).filter(i => i.child_id === child.id)}
+            tier={board.species_tiers?.[pet.species_id] ?? 1}
+            onUse={(item) => careFor(child, pet, item)}
+            onCuddle={() => careFor(child, pet, null)}
+            onClose={closePet}
+          />
+        )
+      })()}
 
       {error && (
         <div className="absolute rounded-2xl bg-red-100 text-red-700 px-5 py-3 text-xl font-semibold" style={{ left: LEFT_W + 24, right: 24, top: 100 }}>
@@ -671,7 +851,7 @@ export default function KioskPage() {
       {toast && (
         <div
           role="status"
-          className="absolute rounded-full bg-sun-500 text-forest-900 text-2xl font-bold text-center px-6 py-3 shadow-2xl"
+          className="absolute z-30 rounded-full bg-sun-500 text-forest-900 text-2xl font-bold text-center px-6 py-3 shadow-2xl"
           style={{ left: LEFT_W + 48, right: 48, bottom: 40 }}
         >
           {toast}

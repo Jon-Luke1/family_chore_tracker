@@ -830,10 +830,10 @@
     -- Caring for a pet
     -- ============================================
     -- Feed, treat, bathe, play or put to bed with an item from the bag. Earns XP.
-    create or replace function public.use_pet_item(p_pet_id uuid, p_item_id text)
+    -- (_pet_use_item does the work for a given owner; the kitchen display uses it too, see kiosk.sql)
+    create or replace function public._pet_use_item(v_owner uuid, p_pet_id uuid, p_item_id text)
     returns void as $$
     declare
-      v_owner uuid := public._pet_owner();
       v_item pet_items%rowtype;
       v_pet pets%rowtype;
       v_tier int;
@@ -892,14 +892,22 @@
     end;
     $$ language plpgsql security definer set search_path = public;
 
+    revoke execute on function public._pet_use_item(uuid, uuid, text) from public, anon, authenticated;
+
+    create or replace function public.use_pet_item(p_pet_id uuid, p_item_id text)
+    returns void as $$
+    begin
+      perform public._pet_use_item(public._pet_owner(), p_pet_id, p_item_id);
+    end;
+    $$ language plpgsql security definer set search_path = public;
+
     revoke execute on function public.use_pet_item(uuid, text) from public, anon;
     grant execute on function public.use_pet_item(uuid, text) to authenticated;
 
     -- A free cuddle: a little love (and 6 XP), once every 30 minutes per pet
-    create or replace function public.pet_cuddle(p_pet_id uuid)
+    create or replace function public._pet_do_cuddle(v_owner uuid, p_pet_id uuid)
     returns void as $$
     declare
-      v_owner uuid := public._pet_owner();
       v_pet pets%rowtype;
       v_wait int;
     begin
@@ -917,6 +925,15 @@
       update pets set love = least(100, love + 8), last_cuddle_at = now() where id = p_pet_id;
       perform public._pet_gain_xp(p_pet_id, 6);
       perform public._pet_settle_streak(p_pet_id);
+    end;
+    $$ language plpgsql security definer set search_path = public;
+
+    revoke execute on function public._pet_do_cuddle(uuid, uuid) from public, anon, authenticated;
+
+    create or replace function public.pet_cuddle(p_pet_id uuid)
+    returns void as $$
+    begin
+      perform public._pet_do_cuddle(public._pet_owner(), p_pet_id);
     end;
     $$ language plpgsql security definer set search_path = public;
 

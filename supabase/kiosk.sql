@@ -7,7 +7,10 @@
 --   * read the chore board (kiosk_board), and
 --   * send a chore in for a child (kiosk_submit_chore). That goes to the parents' Approvals
 --     tab exactly like a chore a child sends from a phone: no tokens until a parent approves.
--- It can see each child's pets (name, mood, level) but not balances or rewards, and cannot approve or edit anything.
+--   * look after a child's pets with what is already in that child's bag (kiosk_pet_use_item,
+--     kiosk_pet_cuddle). It cannot buy, adopt, sell, revive or dress up pets.
+-- It can see each child's pets and care items, but not balances or rewards, and cannot approve or edit anything.
+-- Run pets.sql before this file.
 --
 -- To create the account (see docs/raspberry-pi-kiosk.md):
 --   1. Supabase dashboard -> Authentication -> Users -> Add user (email + password, auto confirm).
@@ -74,7 +77,18 @@ begin
     'pending', coalesce((
       select jsonb_agg(jsonb_build_object('child_id', s.child_id, 'chore_id', s.chore_id))
       from chore_submissions s where s.status = 'pending'), '[]'::jsonb),
-    'pets', v_pets
+    'pets', v_pets,
+    -- Each child's care items (food, treats, toys, grooming, beds) for looking after pets at the board
+    'care_items', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'child_id', i.owner_id, 'id', it.id, 'name', it.name, 'emoji', it.emoji, 'category', it.category,
+        'qty', i.qty, 'for_tier', it.for_tier) order by it.category, it.sort, it.id)
+      from pet_inventory i
+      join pet_items it on it.id = i.item_id
+      join profiles c on c.id = i.owner_id and c.role = 'child'
+      where i.qty > 0 and it.category in ('food', 'treat', 'toy', 'groom', 'bed')), '[]'::jsonb),
+    -- Pet tier by species, so the board only offers food and treats that suit the pet
+    'species_tiers', coalesce((select jsonb_object_agg(id, tier) from pet_species), '{}'::jsonb)
   );
 end;
 $$ language plpgsql security definer set search_path = public;
@@ -105,3 +119,43 @@ drop policy if exists "Avatars: kitchen reads all" on storage.objects;
 create policy "Avatars: kitchen reads all" on storage.objects
   for select
   using (bucket_id = 'avatars' and is_kiosk());
+
+-- ============================================
+-- Pet care from the kitchen display
+-- ============================================
+-- The same rules as on a phone (and the same XP), using items from that child's bag.
+create or replace function public._kiosk_check_child(p_child_id uuid)
+returns void as $$
+begin
+  if not (is_kiosk() or is_parent()) then
+    raise exception 'Only the kitchen display can do this';
+  end if;
+  if not exists (select 1 from profiles where id = p_child_id and role = 'child') then
+    raise exception 'Child not found';
+  end if;
+end;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public._kiosk_check_child(uuid) from public, anon, authenticated;
+
+create or replace function public.kiosk_pet_use_item(p_child_id uuid, p_pet_id uuid, p_item_id text)
+returns void as $$
+begin
+  perform public._kiosk_check_child(p_child_id);
+  perform public._pet_use_item(p_child_id, p_pet_id, p_item_id);
+end;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public.kiosk_pet_use_item(uuid, uuid, text) from public, anon;
+grant execute on function public.kiosk_pet_use_item(uuid, uuid, text) to authenticated;
+
+create or replace function public.kiosk_pet_cuddle(p_child_id uuid, p_pet_id uuid)
+returns void as $$
+begin
+  perform public._kiosk_check_child(p_child_id);
+  perform public._pet_do_cuddle(p_child_id, p_pet_id);
+end;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public.kiosk_pet_cuddle(uuid, uuid) from public, anon;
+grant execute on function public.kiosk_pet_cuddle(uuid, uuid) to authenticated;
