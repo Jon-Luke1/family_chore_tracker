@@ -136,7 +136,7 @@ function PetTokens({ tokens }) {
         </div>
       </div>
       <p className="text-xs text-sage-300 text-right max-w-[10rem]">
-        You earn 1 Pet Token for every token you earn, plus bonuses when a pet levels up!
+        You earn 2 Pet Tokens for every token you earn, plus bonuses when a pet levels up!
       </p>
     </div>
   )
